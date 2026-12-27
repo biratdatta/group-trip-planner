@@ -18,5 +18,8 @@
   // Google sign-in: paste your OAuth "Web application" Client ID here to turn it on.
   // Leave it empty and people type their name instead (no accounts).
   "vars": { "GOOGLE_CLIENT_ID": "1086682963988-8d904ind557c7hit2vfstip4bc5ubsvs.apps.googleusercontent.com" },
+  // Your own address. Cloudflare creates the DNS record and HTTPS certificate on deploy
+  // (biratdatta.tech is on this Cloudflare account). The workers.dev link keeps working too.
+  "routes": [{ "pattern": "roamies.biratdatta.tech", "custom_domain": true }],
   "observability": { "enabled": true }
 }

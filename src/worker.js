@@ -54,6 +54,7 @@ const SCHEMA = [
 const UPGRADES = [
   "ALTER TABLE members ADD COLUMN user_id TEXT",
   "ALTER TABLE members ADD COLUMN picture TEXT",
+  "ALTER TABLE trips ADD COLUMN owner_id TEXT",
 ];
 
 let schemaReady = false;
@@ -119,7 +120,7 @@ function cleanPlan(p, days) {
 }
 
 // ---- trip read ---------------------------------------------------------------
-async function readTrip(db, id) {
+async function readTrip(db, id, user = null, authOn = false) {
   const trip = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
   if (!trip) return null;
   const [places, votes, members] = await db.batch([
@@ -140,6 +141,8 @@ async function readTrip(db, id) {
       base: trip.base_json ? JSON.parse(trip.base_json) : null,
       plan: trip.plan_json ? JSON.parse(trip.plan_json) : null,
       version: trip.version,
+      // Who may delete it: the creator. Trips made before sign-in existed have no owner, so any member may.
+      canDelete: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
     },
     places: places.results,
     votes: votes.results,
@@ -281,6 +284,17 @@ async function handleApi(request, env) {
     try { body = raw ? JSON.parse(raw) : {}; } catch { return bad("Bad JSON"); }
   }
 
+  // GET /api/trips -> the trips I'm in (signed-in only)
+  if (parts[0] === "trips" && parts.length === 1 && method === "GET") {
+    if (!user) return json({ trips: [] });
+    const rows = await db.prepare(
+      `SELECT t.id, t.name, t.destination, t.days, t.start_date, t.owner_id FROM members m JOIN trips t ON t.id = m.trip_id
+       WHERE m.user_id = ? ORDER BY m.joined_at DESC LIMIT 100`
+    ).bind(user.id).all();
+    return json({ trips: rows.results.map((r) => ({ id: r.id, name: r.name, destination: r.destination, days: r.days,
+      startDate: r.start_date, canDelete: !r.owner_id || r.owner_id === user.id })) });
+  }
+
   // POST /api/trips  -> create a trip
   if (parts[0] === "trips" && parts.length === 1 && method === "POST") {
     const name = text(body.name, 80);
@@ -291,10 +305,10 @@ async function handleApi(request, env) {
       ? JSON.stringify(body.bbox.map(Number)) : null;
     const id = randomId(8);
     await db.prepare(
-      `INSERT INTO trips (id, name, destination, center_lat, center_lon, bbox, days, start_date, group_size, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO trips (id, name, destination, center_lat, center_lon, bbox, days, start_date, group_size, created_at, owner_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, name, destination, center[0], center[1], bbox, int(body.days, 1, 30, 3),
-      text(body.startDate, 10) || null, int(body.groupSize, 1, 200, null), new Date().toISOString()).run();
+      text(body.startDate, 10) || null, int(body.groupSize, 1, 200, null), new Date().toISOString(), user?.id || null).run();
     if (user) return json({ id, name: await memberName(db, id, user) }, 201);
     const creator = text(body.creator, 40);
     if (creator) await db.prepare("INSERT OR IGNORE INTO members (trip_id, name, joined_at) VALUES (?, ?, ?)").bind(id, creator, new Date().toISOString()).run();
@@ -313,7 +327,7 @@ async function handleApi(request, env) {
 
   // GET /api/trips/:id
   if (parts.length === 2 && method === "GET") {
-    const data = await readTrip(db, tripId);
+    const data = await readTrip(db, tripId, user, authOn);
     return data ? json(data) : bad("Trip not found", 404);
   }
 
@@ -321,6 +335,31 @@ async function handleApi(request, env) {
   const now = new Date().toISOString();
   // The signed-in person's name in this trip (joins them if needed). Null when sign-in is off.
   const me = user ? await memberName(db, tripId, user) : null;
+
+  // DELETE /api/trips/:id -> delete the whole trip for everyone (creator only)
+  if (parts.length === 2 && method === "DELETE") {
+    const t = await db.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(tripId).first();
+    if (authOn && t.owner_id && t.owner_id !== user.id) return bad("Only the person who made this trip can delete it", 403);
+    await db.batch([
+      db.prepare("DELETE FROM votes WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM trips WHERE id = ?").bind(tripId),
+    ]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/leave -> remove me and my votes from this trip (places I added stay)
+  if (parts[2] === "leave" && method === "POST") {
+    const name = me || text(body.name, 40);
+    if (!name) return bad("A name is needed");
+    await db.batch([
+      db.prepare("DELETE FROM votes WHERE trip_id = ? AND voter = ?").bind(tripId, name),
+      db.prepare("DELETE FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name),
+      bump(db, tripId),
+    ]);
+    return json({ ok: true });
+  }
 
   // PUT /api/trips/:id  -> settings (name, days, start date, group size, base)
   if (parts.length === 2 && method === "PUT") {

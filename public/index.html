@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Group trip planner</title>
-<meta name="claude:search" content="A group trip planner. Friends create a trip for any destination, add places from a live map search, vote each place in or out, and get a day-by-day plan with the shortest drives. Soft mint cards with flat illustrations, orange buttons and a bottom tab bar, like a travel app.">
+<title>Roamies · Plan a trip together</title>
+<meta name="description" content="Roamies: plan a trip with friends. Add places, vote yes or no, and get a plan for each day with the shortest drives.">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Roamies">
+<meta name="claude:search" content="Roamies, a group trip planner. Friends create a trip for any destination, add places from a live map search, vote each place in or out, and get a day-by-day plan with the shortest drives. Soft mint cards with flat illustrations, orange buttons and a bottom tab bar, like a travel app.">
 <meta name="theme-color" content="#ffffff">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap">
@@ -18,18 +23,20 @@
 <!-- ============ Sign in (only when Google sign-in is turned on) ============ -->
 <main id="signin" class="screen signin" hidden>
   <div class="signin-card">
+    <div class="brand"><img class="logo" src="logo.svg" alt="" width="36" height="36"><b>Roamies</b></div>
     <div class="home-hero" id="signinArt"></div>
     <h1 class="home-title">Plan a trip together</h1>
     <p class="home-sub">Sign in so your friends see who added each place and who voted.</p>
     <div id="gsiBtn" class="gsi-btn"></div>
     <p id="signinMsg" class="msg" hidden></p>
-    <p class="hint signin-note">We only use your name, email and profile picture.</p>
+    <p class="hint signin-note">We only use your name, email and profile picture. <a href="privacy.html" target="_blank">Privacy</a> · <a href="terms.html" target="_blank">Terms</a></p>
   </div>
 </main>
 
 <!-- ============ Start: create or join a trip ============ -->
 <main id="home" class="screen home" hidden>
  <div class="home-intro">
+  <div class="brand"><img class="logo" src="logo.svg" alt="" width="36" height="36"><b>Roamies</b></div>
   <div id="homeUser" class="home-user" hidden></div>
   <div class="home-hero" id="homeArt"></div>
   <h1 class="home-title">Plan a trip together</h1>
@@ -170,11 +177,17 @@
       <button id="renameMe" class="btn ghost">Change</button>
       <button id="signOutBtn" class="btn ghost" hidden>Sign out</button>
     </div>
+    <div class="card-soft danger-card">
+      <h2 class="h2">Leave or delete</h2>
+      <p class="hint" id="dangerHint"></p>
+      <div class="danger-row"><button id="leaveTrip" class="btn ghost">Leave trip</button><button id="deleteTrip" class="btn danger">Delete trip</button></div>
+    </div>
     <button id="backHome" class="btn ghost big">All my trips</button>
+    <p class="hint legal-links"><a href="privacy.html" target="_blank">Privacy policy</a> · <a href="terms.html" target="_blank">Terms of service</a></p>
   </section>
 
   <nav class="tabs" role="tablist">
-    <div class="tabs-brand" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 22s-7-6.4-7-12a7 7 0 0 1 14 0c0 5.6-7 12-7 12zm0-9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg>Trip planner</div>
+    <div class="tabs-brand" aria-hidden="true"><img class="logo" src="logo.svg" alt="" width="32" height="32">Roamies</div>
     <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 5l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
     <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Plan</button>

@@ -23,6 +23,9 @@ export class RemoteStore {
   signOut() { return call("POST", "auth/logout", {}); }
   createTrip(t) { return call("POST", "trips", t); }
   getTrip(id) { return call("GET", `trips/${id}`); }
+  myTrips() { return call("GET", "trips").then((d) => d.trips); }
+  deleteTrip(id) { return call("DELETE", `trips/${id}`); }
+  leaveTrip(id, name) { return call("POST", `trips/${id}/leave`, { name }); }
   version(id) { return call("GET", `trips/${id}/version`).then((d) => d.version); }
   updateTrip(id, patch) { return call("PUT", `trips/${id}`, patch); }
   join(id, name) { return call("POST", `trips/${id}/members`, { name }); }
@@ -72,9 +75,16 @@ export class DemoStore {
   async getTrip(id) {
     const t = load().trips[id];
     if (!t) throw new Error("Trip not found");
-    return structuredClone(t);
+    const out = structuredClone(t);
+    out.trip.canDelete = true;
+    return out;
   }
   async version(id) { return load().trips[id]?.trip.version ?? 0; }
+  async myTrips() { return null; } // demo: the list lives in this browser
+  async deleteTrip(id) { const db = load(); delete db.trips[id]; save(db); return { ok: true }; }
+  leaveTrip(id, name) {
+    return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); });
+  }
   updateTrip(id, patch) { return this._with(id, (t) => { Object.assign(t.trip, patch); }); }
   join(id, name) {
     return this._with(id, (t) => { if (!t.members.some((m) => m.name === name)) t.members.push({ name, joined_at: new Date().toISOString() }); });

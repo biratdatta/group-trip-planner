@@ -1,6 +1,6 @@
-# Group trip planner
+# Roamies
 
-A small web app for planning a trip with friends, for any destination.
+Plan a trip with friends, for any destination: everyone adds places, the group votes, and you get a plan for each day.
 
 - Make a trip: name, destination, number of days, group size, start date.
 - Share one link. Friends sign in with Google (or, if sign-in is off, type their name once).
@@ -37,6 +37,8 @@ bash deploy.sh
 ```
 
 This signs you in to Cloudflare in your browser, creates the database, and publishes the app. It prints your link, like `https://group-trip-planner.<your-subdomain>.workers.dev`. Run it again after any change.
+
+Live at **https://roamies.biratdatta.tech** (set under `routes` in `wrangler.jsonc`). The repo is connected to Cloudflare Builds, so every push to `main` deploys automatically.
 
 ## Google sign-in
 

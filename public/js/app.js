@@ -7,6 +7,7 @@ import {
 import { planDays, orderDay, haversineKm, estimateDrive, matrixFromPoints, tally } from "./planner.js";
 import { sceneSvg } from "./art.js";
 
+const APP = "Roamies";
 const L = window.L;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -45,6 +46,7 @@ const setMe = (id, n) => { memMe[id] = n; ls.set(`gtp-me-${id}`, n); ls.set("gtp
 function toast(msg, ms = 2600) {
   const t = $("toast");
   t.textContent = msg; t.hidden = false;
+  t.style.animation = "none"; void t.offsetWidth; t.style.animation = "";
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
 }
 const fmtMin = (m) => { m = Math.round(m); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
@@ -96,10 +98,10 @@ function dialog(html, wire) {
   wire?.(close);
   return close;
 }
-function confirmBox(text, yesLabel) {
+function confirmBox(text, yesLabel, { title = "", danger = false } = {}) {
   return new Promise((res) => {
-    dialog(`<p style="font-size:18px;margin:0 0 18px">${esc(text)}</p>
-      <button class="btn orange big" id="dYes">${esc(yesLabel)}</button><button class="btn ghost big" id="dNo" style="margin-top:8px">Cancel</button>`,
+    dialog(`${title ? `<h2 class="h1 dlg-title">${esc(title)}</h2>` : ""}<p class="dlg-text">${esc(text)}</p>
+      <button class="btn ${danger ? "danger" : "orange"} big" id="dYes">${esc(yesLabel)}</button><button class="btn ghost big" id="dNo" style="margin-top:8px">Cancel</button>`,
       (close) => {
         $("dYes").onclick = () => { close(); res(true); };
         $("dNo").onclick = () => { close(); res(false); };
@@ -166,7 +168,12 @@ function fitTo(m, pts, trip) {
 function makeMiniMap(el, { interactive = false } = {}) {
   if (miniMap) { miniMap.remove(); miniMap = null; }
   if (!L) return null;
-  miniMap = L.map(el, { zoomControl: interactive, attributionControl: interactive, dragging: interactive, scrollWheelZoom: false, doubleClickZoom: interactive, touchZoom: interactive, keyboard: false });
+  miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: interactive, scrollWheelZoom: false, doubleClickZoom: interactive, touchZoom: interactive, keyboard: false });
+  if (interactive) {
+    // Top right: the back button is top left and the page sheet covers the bottom edge.
+    L.control.zoom({ position: "topright" }).addTo(miniMap);
+    L.control.attribution({ position: "topright" }).addTo(miniMap);
+  }
   baseTiles(miniMap, el);
   return miniMap;
 }
@@ -176,7 +183,7 @@ async function openTrip(id) {
   S.tripId = id; closePage(true);
   $("home").hidden = true; $("signin").hidden = true; $("tripView").hidden = false;
   try { S.data = await S.store.getTrip(id); }
-  catch (e) { if (e.status === 401) return; toast("That trip wasn't found. Check the link."); location.hash = ""; return showHome(); }
+  catch (e) { if (e.status === 401) return; forget(id); toast("That trip wasn't found. It may have been deleted."); location.hash = ""; return; }
   S.version = S.data.trip.version;
   remember(S.data.trip);
   if (authOn()) {
@@ -212,6 +219,7 @@ function startPolling() {
 function render() {
   const { trip, members } = S.data;
   $("tName").textContent = trip.name;
+  document.title = `${trip.name} · ${APP}`;
   const bits = [trip.destination, tripDates(), trip.groupSize ? `${trip.groupSize} people` : `${members.length} joined`];
   $("tMeta").textContent = bits.join(" · ");
   const myPic = picOf(S.me) || S.user?.picture;
@@ -240,11 +248,11 @@ function renderHome() {
   const rows = places.map((p) => ({ p, t: tally(p.id, votes) })).filter((r) => S.cat === "all" || r.p.category === S.cat);
   // Top picks: most yes votes first, things the group is against are left out.
   const top = rows.filter((r) => r.t.status !== "out").sort((a, b) => (b.t.yes - b.t.no) - (a.t.yes - a.t.no) || b.t.yes - a.t.yes).slice(0, 8);
-  $("topPicks").innerHTML = top.length ? top.map(({ p, t }) => {
+  $("topPicks").innerHTML = top.length ? top.map(({ p, t }, i) => {
     const di = planDayOf(p.id);
     const g = S.google.get(p.id);
     const badge = g?.found && g.rating ? `${I.star}${g.rating.toFixed(1)}` : `${I.heartFill}${t.yes}`;
-    return `<article class="pcard" data-id="${esc(p.id)}">
+    return `<article class="pcard" data-id="${esc(p.id)}" style="--i:${i}">
       <div class="badge" title="${g?.rating ? "Google rating" : "Yes votes"}">${badge}</div>
       <button class="heart ${myVote(p.id) > 0 ? "on" : ""}" data-heart="${esc(p.id)}" aria-label="Vote yes for ${esc(p.name)}" aria-pressed="${myVote(p.id) > 0}">${I.heart}</button>
       ${art(p)}
@@ -262,8 +270,8 @@ function renderHome() {
   $("filterDot").hidden = S.filter === "all";
   $("filterNote").hidden = S.filter === "all";
   $("filterNote").textContent = `Showing places that are ${S.filter === "undecided" ? "undecided" : S.filter}.`;
-  $("allGrid").innerHTML = shown.length ? shown.map(({ p, t }) => `
-    <article class="gcard ${t.status}" data-id="${esc(p.id)}">
+  $("allGrid").innerHTML = shown.length ? shown.map(({ p, t }, i) => `
+    <article class="gcard ${t.status}" data-id="${esc(p.id)}" style="--i:${Math.min(i, 12)}">
       <span class="pill ${t.status}">${statusWord(t.status)}</span>
       <button class="heart ${myVote(p.id) > 0 ? "on" : ""}" data-heart="${esc(p.id)}" aria-label="Vote yes for ${esc(p.name)}" aria-pressed="${myVote(p.id) > 0}">${I.heart}</button>
       ${art(p)}
@@ -280,6 +288,7 @@ async function castVote(placeId, value) {
   S.data.votes = S.data.votes.filter((v) => !(v.place_id === placeId && v.voter === S.me));
   if (next) S.data.votes.push({ place_id: placeId, voter: S.me, value: next });
   render();
+  if (next === 1) document.querySelectorAll(`[data-heart="${CSS.escape(placeId)}"], #pageHeart`).forEach((h) => h.classList.add("pop"));
   try { await S.store.vote(S.tripId, { placeId, voter: S.me, value: next }); await reload(); }
   catch { toast("Your vote didn't save. Check your connection."); await reload(); }
 }
@@ -344,13 +353,24 @@ async function addPlace(r) {
 // ---- detail page: a place ------------------------------------------------------------------------
 function openPage(state) {
   S.page = state;
+  $("page").classList.remove("closing");
   $("page").hidden = false;
   $("page").scrollTop = 0;
 }
 function closePage(silent) {
+  const pg = $("page");
+  const wasOpen = !pg.hidden;
   S.page = null;
-  $("page").hidden = true;
-  if (miniMap) { miniMap.remove(); miniMap = null; }
+  const finish = () => {
+    pg.classList.remove("closing");
+    if (S.page) return; // reopened meanwhile
+    pg.hidden = true;
+    if (miniMap) { miniMap.remove(); miniMap = null; }
+  };
+  if (!silent && wasOpen && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    pg.classList.add("closing");
+    setTimeout(finish, 200);
+  } else finish();
   if (!silent && S.data) renderHome();
 }
 function openPlace(id) {
@@ -437,7 +457,7 @@ function renderPlacePage(id, refresh) {
   $("pNo").onclick = () => castVote(p.id, -1);
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
   $("pDel").onclick = async () => {
-    if (!(await confirmBox(`Remove ${p.name} and its votes for everyone?`, "Remove"))) return;
+    if (!(await confirmBox(`${p.name} and its votes are removed for everyone.`, "Remove place", { title: "Remove this place?", danger: true }))) return;
     await busy(null, async () => { await S.store.deletePlace(S.tripId, p.id); closePage(); await reload(); toast("Removed"); });
   };
   if (refresh) return;
@@ -527,7 +547,7 @@ function renderPlan() {
   $("planGrid").innerHTML = plan.days.map((d, di) => {
     const stops = d.stops.map((id) => byId.get(id)).filter(Boolean);
     const lead = stops[0];
-    return `<article class="gcard" data-day="${di}">
+    return `<article class="gcard" data-day="${di}" style="--i:${di}">
       <div class="art">${sceneSvg(lead ? lead.category : "other", `day${di}${lead?.id || ""}`)}</div>
       <h3>Day ${di + 1}</h3>
       <div class="small">${stops.length ? esc(stops.slice(0, 2).map((s) => s.name).join(", ") + (stops.length > 2 ? ` +${stops.length - 2}` : "")) : "Free day"}</div>
@@ -635,12 +655,17 @@ function renderDayPage(di, refresh) {
   $("pageBody").innerHTML = `
     <h2 class="title">Day ${di + 1}</h2>
     <div class="place-line">${I.pin}${esc(S.data.trip.destination)}${dayDate(di) ? ` · ${esc(dayDate(di, { weekday: "long", day: "numeric", month: "long" }))}` : ""}</div>
-    <div class="stats">${stops.length ? `<span>${stops.length} stop${stops.length > 1 ? "s" : ""}</span><span>${fmtMin(d.minutes)} driving</span><span>${fmtKm(d.km)}</span>` : `<span>Free day</span>`}</div>
+    <div class="stats" style="--day:${color}">${stops.length ? `<span><i style="background:${color}"></i>${stops.length} stop${stops.length > 1 ? "s" : ""}</span><span>${fmtMin(d.minutes)} driving</span><span>${fmtKm(d.km)}</span>` : `<span>Free day</span>`}</div>
     ${d.estimated ? `<p class="est">Drive times are estimates because the route service didn't answer.</p>` : ""}
     ${b ? `<p class="desc" style="margin-top:12px">Starts and ends at ${esc(b.name)}.</p>` : ""}
-    <ol class="stops">${stops.map((s) => `<li><span class="nm" data-place="${esc(s.id)}">${esc(s.name)}</span>
-      <select data-move="${esc(s.id)}" aria-label="Move ${esc(s.name)} to another day">${plan.days.map((_, j) => `<option value="${j}" ${j === di ? "selected" : ""}>Day ${j + 1}</option>`).join("")}</select></li>`).join("")}</ol>
-    ${link ? `<a class="btn orange big" target="_blank" rel="noopener" href="${esc(link)}">Open the day in Google Maps</a>` : ""}`;
+    ${stops.length ? `<h3 class="list-title">Stops in order</h3>` : `<p class="desc" style="margin-top:14px">Nothing planned. Move a place here from another day, or enjoy the break.</p>`}
+    <ol class="stops">${stops.map((s, i) => `<li style="--i:${i}">
+      <span class="num" style="background:${color}">${i + 1}</span>
+      <div class="mini-art">${sceneSvg(s.category, s.id)}</div>
+      <button class="nm" data-place="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(CATEGORIES[s.category] || "Place")}</small></button>
+      <label class="move"><span>Move to</span><select data-move="${esc(s.id)}" aria-label="Move ${esc(s.name)} to another day">${plan.days.map((_, j) => `<option value="${j}" ${j === di ? "selected" : ""}>Day ${j + 1}</option>`).join("")}</select></label>
+    </li>`).join("")}</ol>
+    ${link ? `<a class="btn orange big maps-btn" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}`;
   $("pageBody").querySelectorAll("[data-place]").forEach((el) => (el.onclick = () => openPlace(el.dataset.place)));
   $("pageBody").querySelectorAll("select[data-move]").forEach((sel) => (sel.onchange = async () => {
     await moveStop(sel.dataset.move, +sel.value);
@@ -667,12 +692,16 @@ function renderSettings() {
   $("meName").textContent = S.me || "";
   $("renameMe").hidden = authOn();
   $("signOutBtn").hidden = !authOn();
+  $("deleteTrip").hidden = !trip.canDelete;
+  $("dangerHint").textContent = trip.canDelete
+    ? "Leaving removes you and your votes. Deleting removes the trip, its places, votes and plan for everyone."
+    : "Leaving removes you and your votes from this trip. Only the person who made it can delete it.";
   if (document.activeElement?.closest?.("#settingsForm")) return;
   $("sName").value = trip.name; $("sDays").value = trip.days; $("sPeople").value = trip.groupSize || ""; $("sStart").value = trip.startDate || "";
 }
 async function share() {
   const url = shareUrl();
-  if (navigator.share) { try { await navigator.share({ title: S.data.trip.name, text: `Join our trip "${S.data.trip.name}" and vote on places`, url }); return; } catch {} }
+  if (navigator.share) { try { await navigator.share({ title: S.data.trip.name, text: `Join our trip "${S.data.trip.name}" on ${APP} and vote on places`, url }); return; } catch {} }
   setTab("group");
   copy(url);
 }
@@ -682,6 +711,50 @@ async function copy(text) {
 }
 
 // ---- start screen ----------------------------------------------------------------------------------
+function forget(id) { ls.set("gtp-recent", ls.get("gtp-recent", []).filter((x) => x.id !== id)); }
+async function deleteTripFlow(id, name) {
+  const ok = await confirmBox(`"${name}" with all its places, votes and the day plan will be deleted for everyone in the group. This can't be undone.`,
+    "Delete trip", { title: "Delete this trip?", danger: true });
+  if (!ok) return false;
+  await busy(null, async () => { await S.store.deleteTrip(id); forget(id); toast(`Deleted ${name}`); });
+  return true;
+}
+async function leaveTripFlow(id, name, me) {
+  const ok = await confirmBox(`You and your votes are removed from "${name}". Places you added stay. You can join again with the link.`,
+    "Leave trip", { title: "Leave this trip?", danger: true });
+  if (!ok) return false;
+  await busy(null, async () => { await S.store.leaveTrip(id, me); forget(id); toast(`You left ${name}`); });
+  return true;
+}
+function tripMenu(t) {
+  const local = !authOn();
+  dialog(`<h2 class="h1 dlg-title">${esc(t.name)}</h2><p class="dlg-text">${esc(t.destination || "")}</p>
+    <button class="opt" data-a="open">Open trip</button>
+    ${local ? `<button class="opt" data-a="forget">Remove from this list</button>` : `<button class="opt" data-a="leave">Leave trip</button>`}
+    ${t.canDelete || local ? `<button class="opt danger-opt" data-a="delete">Delete trip for everyone</button>` : ""}`,
+    (close) => document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = async () => {
+      close();
+      const a = b.dataset.a;
+      if (a === "open") location.hash = t.id;
+      if (a === "forget") { forget(t.id); toast("Removed from this list. The trip itself is still there."); showHome(); }
+      if (a === "leave" && (await leaveTripFlow(t.id, t.name, null))) showHome();
+      if (a === "delete" && (await deleteTripFlow(t.id, t.name))) showHome();
+    })));
+}
+function renderRecent(list) {
+  const cats = ["beach", "sight", "nature", "food", "stay"];
+  $("recent").innerHTML = list.length
+    ? `<div class="sec-head" style="margin-top:6px"><h2 class="h1">Your trips</h2></div>` + list.map((t, i) => `<div class="trip-row" data-id="${esc(t.id)}" role="button" tabindex="0" style="--i:${i}">
+        <div class="mini-art">${sceneSvg(cats[i % cats.length], t.id)}</div><div class="grow"><b>${esc(t.name)}</b><span>${esc(t.destination)}</span></div>
+        <button class="round sm-round" data-menu="${esc(t.id)}" aria-label="More for ${esc(t.name)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div>`).join("")
+    : "";
+  $("recent").querySelectorAll(".trip-row").forEach((el) => {
+    const t = list.find((x) => x.id === el.dataset.id);
+    el.onclick = (e) => { if (e.target.closest("[data-menu]")) { e.stopPropagation(); return tripMenu(t); } location.hash = t.id; };
+    el.onkeydown = (e) => { if (e.key === "Enter" && e.target === el) location.hash = t.id; };
+  });
+}
+
 function remember(t) {
   const list = ls.get("gtp-recent", []).filter((x) => x.id !== t.id);
   list.unshift({ id: t.id, name: t.name, destination: t.destination });
@@ -692,6 +765,7 @@ function showHome() {
   S.tripId = null;
   closePage(true);
   $("tripView").hidden = true; $("signin").hidden = true; $("home").hidden = false;
+  document.title = `${APP} · Plan a trip together`;
   $("cMeWrap").hidden = authOn();
   $("cMe").required = !authOn();
   $("homeUser").hidden = !S.user;
@@ -702,15 +776,9 @@ function showHome() {
   $("homeArt").innerHTML = sceneSvg("beach", "home");
   let list = ls.get("gtp-recent", []);
   if (S.store.demo && !list.some((x) => x.id === SAMPLE_TRIP.trip.id)) list = [...list, { id: SAMPLE_TRIP.trip.id, name: SAMPLE_TRIP.trip.name + " (sample)", destination: SAMPLE_TRIP.trip.destination }];
-  const cats = ["beach", "sight", "nature", "food", "stay"];
-  $("recent").innerHTML = list.length
-    ? `<div class="sec-head" style="margin-top:6px"><h2 class="h1">Your trips</h2></div>` + list.map((t, i) => `<div class="trip-row" data-id="${esc(t.id)}" role="button" tabindex="0">
-        <div class="mini-art">${sceneSvg(cats[i % cats.length], t.id)}</div><div><b>${esc(t.name)}</b><span>${esc(t.destination)}</span></div><span class="go">›</span></div>`).join("")
-    : "";
-  $("recent").querySelectorAll("[data-id]").forEach((el) => {
-    el.onclick = () => (location.hash = el.dataset.id);
-    el.onkeydown = (e) => { if (e.key === "Enter") location.hash = el.dataset.id; };
-  });
+  renderRecent(list);
+  // Signed in: your trips come from your account, so they match on every device.
+  if (authOn() && S.user) S.store.myTrips().then((mine) => { if (mine && !$("home").hidden) renderRecent(mine); }).catch(() => {});
   if (!$("cMe").value) $("cMe").value = ls.get("gtp-me", "") || "";
 }
 let destPick = null;
@@ -755,6 +823,9 @@ function setTab(tab, first) {
   S.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
   for (const t of ["home", "map", "plan", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  const el = $(`tab-${tab}`);
+  el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
+  clearTimeout(setTab.t); setTab.t = setTimeout(() => el.classList.remove("enter"), 900);
   if (tab === "map") {
     ensureBigMap();
     setTimeout(() => { bigMap?.invalidateSize(); drawBigMap(true); }, 30);
@@ -812,6 +883,8 @@ function wireTrip() {
     });
   };
   $("signOutBtn").onclick = signOut;
+  $("deleteTrip").onclick = async () => { const t = S.data.trip; if (await deleteTripFlow(t.id, t.name)) location.hash = ""; };
+  $("leaveTrip").onclick = async () => { const t = S.data.trip; if (await leaveTripFlow(t.id, t.name, S.me)) location.hash = ""; };
   $("renameMe").onclick = async () => {
     const n = await askName([]);
     if (!n || n === S.me) return;
@@ -846,6 +919,7 @@ async function showSignIn() {
   S.tripId = null;
   closePage(true);
   $("home").hidden = true; $("tripView").hidden = true; $("signin").hidden = false;
+  document.title = `Sign in · ${APP}`;
   $("signinArt").innerHTML = sceneSvg("beach", "signin");
   const msg = $("signinMsg");
   msg.hidden = true;
