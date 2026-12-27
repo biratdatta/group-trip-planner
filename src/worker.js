@@ -1,0 +1,443 @@
+// Group Trip Planner: API Worker.
+import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
+
+// Serves the shared trip data (places, votes, day plan) from a D1 database.
+// Everything else (the page, map, search, routes, photos) runs in the browser
+// against free public services, so this Worker stays tiny and cheap.
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS trips (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     destination TEXT NOT NULL,
+     center_lat REAL, center_lon REAL,
+     bbox TEXT,
+     days INTEGER NOT NULL DEFAULT 3,
+     start_date TEXT,
+     group_size INTEGER,
+     base_json TEXT,
+     plan_json TEXT,
+     version INTEGER NOT NULL DEFAULT 1,
+     created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS places (
+     id TEXT PRIMARY KEY,
+     trip_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     category TEXT,
+     lat REAL NOT NULL, lon REAL NOT NULL,
+     address TEXT,
+     source_id TEXT,
+     note TEXT,
+     added_by TEXT,
+     created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS places_trip ON places(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS votes (
+     trip_id TEXT NOT NULL,
+     place_id TEXT NOT NULL,
+     voter TEXT NOT NULL,
+     value INTEGER NOT NULL,
+     PRIMARY KEY (place_id, voter))`,
+  `CREATE INDEX IF NOT EXISTS votes_trip ON votes(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS members (
+     trip_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     joined_at TEXT NOT NULL,
+     PRIMARY KEY (trip_id, name))`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL,
+     email TEXT, name TEXT NOT NULL, picture TEXT,
+     created_at TEXT NOT NULL,
+     expires_at TEXT NOT NULL)`,
+];
+// Columns added after the first version. Each runs once; "duplicate column" errors are expected later.
+const UPGRADES = [
+  "ALTER TABLE members ADD COLUMN user_id TEXT",
+  "ALTER TABLE members ADD COLUMN picture TEXT",
+];
+
+let schemaReady = false;
+async function ensureSchema(db) {
+  if (schemaReady) return;
+  await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  for (const u of UPGRADES) {
+    try { await db.prepare(u).run(); } catch (e) { if (!/duplicate column/i.test(String(e?.message || e))) throw e; }
+  }
+  schemaReady = true;
+}
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+const bad = (msg, status = 400) => json({ error: msg }, status);
+
+const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+function randomId(len = 8) {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+}
+
+// ---- input cleaning ---------------------------------------------------------
+const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const num = (v, min, max) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+};
+const int = (v, min, max, dflt) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= min && n <= max ? n : dflt;
+};
+const CATEGORIES = new Set(["food", "sight", "beach", "nature", "nightlife", "shopping", "stay", "other"]);
+
+function cleanBase(b) {
+  if (!b || typeof b !== "object") return null;
+  const lat = num(b.lat, -90, 90), lon = num(b.lon, -180, 180);
+  if (lat === null || lon === null) return null;
+  return { name: text(b.name, 120) || "Our stay", lat, lon };
+}
+
+function cleanPlan(p, days) {
+  if (!p || typeof p !== "object" || !Array.isArray(p.days)) return null;
+  const out = {
+    builtAt: text(p.builtAt, 40),
+    builtBy: text(p.builtBy, 40),
+    includeUndecided: !!p.includeUndecided,
+    days: p.days.slice(0, days).map((d) => ({
+      stops: Array.isArray(d?.stops) ? d.stops.slice(0, 40).map((s) => text(s, 20)).filter(Boolean) : [],
+      km: num(d?.km, 0, 100000) ?? 0,
+      minutes: num(d?.minutes, 0, 100000) ?? 0,
+      geometry: Array.isArray(d?.geometry)
+        ? d.geometry.slice(0, 4000).filter((pt) => Array.isArray(pt) && pt.length === 2).map(([a, b]) => [Number(a), Number(b)])
+        : [],
+      estimated: !!d?.estimated,
+    })),
+  };
+  const size = JSON.stringify(out).length;
+  return size > 400_000 ? null : out;
+}
+
+// ---- trip read ---------------------------------------------------------------
+async function readTrip(db, id) {
+  const trip = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
+  if (!trip) return null;
+  const [places, votes, members] = await db.batch([
+    db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
+    db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
+    db.prepare("SELECT name, joined_at, picture FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
+  ]);
+  return {
+    trip: {
+      id: trip.id,
+      name: trip.name,
+      destination: trip.destination,
+      center: trip.center_lat == null ? null : [trip.center_lat, trip.center_lon],
+      bbox: trip.bbox ? JSON.parse(trip.bbox) : null,
+      days: trip.days,
+      startDate: trip.start_date,
+      groupSize: trip.group_size,
+      base: trip.base_json ? JSON.parse(trip.base_json) : null,
+      plan: trip.plan_json ? JSON.parse(trip.plan_json) : null,
+      version: trip.version,
+    },
+    places: places.results,
+    votes: votes.results,
+    members: members.results,
+  };
+}
+
+const bump = (db, id) => db.prepare("UPDATE trips SET version = version + 1 WHERE id = ?").bind(id);
+
+async function tripExists(db, id) {
+  return !!(await db.prepare("SELECT 1 FROM trips WHERE id = ?").bind(id).first());
+}
+
+// ---- optional Google Places ratings/photos (only if a key is set) -----------
+async function googleLookup(env, url) {
+  const name = text(url.searchParams.get("name"), 160);
+  const lat = num(url.searchParams.get("lat"), -90, 90);
+  const lon = num(url.searchParams.get("lon"), -180, 180);
+  if (!name || lat === null || lon === null) return bad("name, lat and lon are needed");
+
+  const cache = caches.default;
+  const cacheKey = new Request(`https://cache.local/g?n=${encodeURIComponent(name)}&a=${lat.toFixed(4)}&o=${lon.toFixed(4)}`);
+  const hit = await cache.match(cacheKey);
+  if (hit) return hit;
+
+  const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Goog-Api-Key": env.GOOGLE_PLACES_KEY,
+      "X-Goog-FieldMask": "places.id,places.displayName,places.rating,places.userRatingCount,places.googleMapsUri,places.photos",
+    },
+    body: JSON.stringify({
+      textQuery: name,
+      pageSize: 1,
+      locationBias: { circle: { center: { latitude: lat, longitude: lon }, radius: 1500 } },
+    }),
+  });
+  if (!r.ok) return bad("Google lookup failed", 502);
+  const data = await r.json();
+  const p = data.places?.[0];
+  let photo = null;
+  if (p?.photos?.[0]?.name) {
+    const m = await fetch(
+      `https://places.googleapis.com/v1/${p.photos[0].name}/media?maxWidthPx=640&skipHttpRedirect=true&key=${encodeURIComponent(env.GOOGLE_PLACES_KEY)}`
+    );
+    if (m.ok) photo = (await m.json()).photoUri || null;
+  }
+  const out = json(
+    p
+      ? { found: true, rating: p.rating ?? null, count: p.userRatingCount ?? null, mapsUrl: p.googleMapsUri ?? null, photo }
+      : { found: false }
+  );
+  out.headers.set("cache-control", "public, max-age=21600");
+  await cache.put(cacheKey, out.clone());
+  return out;
+}
+
+// ---- signed-in members -------------------------------------------------------
+// With Google sign-in on, a person's name in a trip comes from their Google
+// account, not from what the browser sends. Returns the name to use in this trip.
+async function memberName(db, tripId, user) {
+  const mine = await db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first();
+  if (mine) {
+    await db.prepare("UPDATE members SET picture = ? WHERE trip_id = ? AND user_id = ?").bind(user.picture || null, tripId, user.id).run();
+    return mine.name;
+  }
+  const base = text(user.name, 40) || "Friend";
+  const handle = (user.email || "").split("@")[0];
+  const tries = [base, handle ? `${base} (${handle})`.slice(0, 40) : null, `${base.slice(0, 34)} ${randomId(4)}`].filter(Boolean);
+  for (const name of tries) {
+    const taken = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
+    if (taken && taken.user_id) continue; // someone else's account
+    if (taken) {
+      // A name typed before sign-in was turned on: claim it, so earlier votes stay yours.
+      await db.prepare("UPDATE members SET user_id = ?, picture = ? WHERE trip_id = ? AND name = ?").bind(user.id, user.picture || null, tripId, name).run();
+    } else {
+      await db.prepare("INSERT INTO members (trip_id, name, joined_at, user_id, picture) VALUES (?, ?, ?, ?, ?)")
+        .bind(tripId, name, new Date().toISOString(), user.id, user.picture || null).run();
+    }
+    return name;
+  }
+  throw new Error("Couldn't pick a name");
+}
+
+// ---- router ------------------------------------------------------------------
+async function handleApi(request, env) {
+  const url = new URL(request.url);
+  const parts = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  const method = request.method;
+  const db = env.DB;
+
+  const authOn = !!env.GOOGLE_CLIENT_ID;
+  if (parts[0] === "health") return json({ ok: true, google: !!env.GOOGLE_PLACES_KEY, auth: authOn ? { google: env.GOOGLE_CLIENT_ID } : null });
+  if (parts[0] === "google") {
+    if (!env.GOOGLE_PLACES_KEY) return bad("No Google key set", 404);
+    return googleLookup(env, url);
+  }
+
+  if (!db) return bad("Database not configured", 500);
+  await ensureSchema(db);
+
+  // With sign-in on, writes must come from this site's own pages.
+  if (authOn && method !== "GET") {
+    const origin = request.headers.get("origin");
+    if (origin && origin !== url.origin) return bad("Not allowed", 403);
+  }
+
+  // ---- sign-in -----------------------------------------------------------
+  if (parts[0] === "auth" && parts[1] === "google" && method === "POST") {
+    if (!authOn) return bad("Google sign-in is not set up", 404);
+    let body = {};
+    try { body = await request.json(); } catch {}
+    let claims;
+    try { claims = await verifyGoogleIdToken(body.credential, env.GOOGLE_CLIENT_ID); }
+    catch (e) { return bad(e.message || "Sign-in failed", 401); }
+    const token = await createSession(db, claims);
+    const res = json({ user: { name: claims.name || claims.email, email: claims.email || null, picture: claims.picture || null } });
+    res.headers.append("set-cookie", sessionCookie(url, token));
+    return res;
+  }
+  const user = authOn ? await sessionUser(db, request) : null;
+  if (parts[0] === "auth" && parts[1] === "logout" && method === "POST") {
+    if (user) await db.prepare("DELETE FROM sessions WHERE token = ?").bind(user.token).run();
+    const res = json({ ok: true });
+    res.headers.append("set-cookie", sessionCookie(url, "", 0));
+    return res;
+  }
+  if (parts[0] === "me" && method === "GET") {
+    if (!authOn) return json({ auth: false, user: null });
+    return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture } }) : bad("Sign in first", 401);
+  }
+  if (authOn && !user) return bad("Sign in first", 401);
+
+  let body = {};
+  if (method === "POST" || method === "PUT") {
+    const raw = await request.text();
+    if (raw.length > 500_000) return bad("Too large", 413);
+    try { body = raw ? JSON.parse(raw) : {}; } catch { return bad("Bad JSON"); }
+  }
+
+  // POST /api/trips  -> create a trip
+  if (parts[0] === "trips" && parts.length === 1 && method === "POST") {
+    const name = text(body.name, 80);
+    const destination = text(body.destination, 120);
+    if (!name || !destination) return bad("A trip name and a destination are needed");
+    const center = Array.isArray(body.center) ? [num(body.center[0], -90, 90), num(body.center[1], -180, 180)] : [null, null];
+    const bbox = Array.isArray(body.bbox) && body.bbox.length === 4 && body.bbox.every((v) => Number.isFinite(Number(v)))
+      ? JSON.stringify(body.bbox.map(Number)) : null;
+    const id = randomId(8);
+    await db.prepare(
+      `INSERT INTO trips (id, name, destination, center_lat, center_lon, bbox, days, start_date, group_size, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, name, destination, center[0], center[1], bbox, int(body.days, 1, 30, 3),
+      text(body.startDate, 10) || null, int(body.groupSize, 1, 200, null), new Date().toISOString()).run();
+    if (user) return json({ id, name: await memberName(db, id, user) }, 201);
+    const creator = text(body.creator, 40);
+    if (creator) await db.prepare("INSERT OR IGNORE INTO members (trip_id, name, joined_at) VALUES (?, ?, ?)").bind(id, creator, new Date().toISOString()).run();
+    return json({ id }, 201);
+  }
+
+  if (parts[0] !== "trips" || !parts[1]) return bad("Not found", 404);
+  const tripId = parts[1];
+  if (!/^[a-z0-9]{6,12}$/.test(tripId)) return bad("Not found", 404);
+
+  // GET /api/trips/:id/version -> cheap change check for polling
+  if (parts[2] === "version" && method === "GET") {
+    const row = await db.prepare("SELECT version FROM trips WHERE id = ?").bind(tripId).first();
+    return row ? json({ version: row.version }) : bad("Trip not found", 404);
+  }
+
+  // GET /api/trips/:id
+  if (parts.length === 2 && method === "GET") {
+    const data = await readTrip(db, tripId);
+    return data ? json(data) : bad("Trip not found", 404);
+  }
+
+  if (!(await tripExists(db, tripId))) return bad("Trip not found", 404);
+  const now = new Date().toISOString();
+  // The signed-in person's name in this trip (joins them if needed). Null when sign-in is off.
+  const me = user ? await memberName(db, tripId, user) : null;
+
+  // PUT /api/trips/:id  -> settings (name, days, start date, group size, base)
+  if (parts.length === 2 && method === "PUT") {
+    const sets = [], vals = [];
+    if ("name" in body && text(body.name, 80)) { sets.push("name = ?"); vals.push(text(body.name, 80)); }
+    if ("days" in body) { sets.push("days = ?"); vals.push(int(body.days, 1, 30, 3)); }
+    if ("startDate" in body) { sets.push("start_date = ?"); vals.push(text(body.startDate, 10) || null); }
+    if ("groupSize" in body) { sets.push("group_size = ?"); vals.push(int(body.groupSize, 1, 200, null)); }
+    if ("base" in body) { sets.push("base_json = ?"); const b = cleanBase(body.base); vals.push(b ? JSON.stringify(b) : null); }
+    if (!sets.length) return bad("Nothing to change");
+    sets.push("version = version + 1");
+    await db.prepare(`UPDATE trips SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, tripId).run();
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/members {name}
+  if (parts[2] === "members" && method === "POST") {
+    if (me) { await db.batch([bump(db, tripId)]); return json({ ok: true, name: me }); }
+    const name = text(body.name, 40);
+    if (!name) return bad("A name is needed");
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO members (trip_id, name, joined_at) VALUES (?, ?, ?)").bind(tripId, name, now),
+      bump(db, tripId),
+    ]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/places
+  if (parts[2] === "places" && parts.length === 3 && method === "POST") {
+    const name = text(body.name, 120);
+    const lat = num(body.lat, -90, 90), lon = num(body.lon, -180, 180);
+    if (!name || lat === null || lon === null) return bad("A place needs a name and a location");
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM places WHERE trip_id = ?").bind(tripId).first();
+    if (count.n >= 300) return bad("This trip already has 300 places", 409);
+    const sourceId = text(body.sourceId, 60) || null;
+    if (sourceId) {
+      const dupe = await db.prepare("SELECT id FROM places WHERE trip_id = ? AND source_id = ?").bind(tripId, sourceId).first();
+      if (dupe) return json({ id: dupe.id, duplicate: true });
+    }
+    const id = randomId(10);
+    const category = CATEGORIES.has(body.category) ? body.category : "other";
+    const addedBy = me || text(body.addedBy, 40);
+    const stmts = [
+      db.prepare(`INSERT INTO places (id, trip_id, name, category, lat, lon, address, source_id, note, added_by, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, tripId, name, category, lat, lon, text(body.address, 200) || null, sourceId, text(body.note, 300) || null, addedBy || null, now),
+    ];
+    // Adding a place counts as the adder voting for it.
+    if (addedBy) stmts.push(db.prepare("INSERT OR REPLACE INTO votes (trip_id, place_id, voter, value) VALUES (?, ?, ?, 1)").bind(tripId, id, addedBy));
+    stmts.push(bump(db, tripId));
+    await db.batch(stmts);
+    return json({ id }, 201);
+  }
+
+  // PUT /api/trips/:id/places/:pid {category, note}
+  if (parts[2] === "places" && parts[3] && method === "PUT") {
+    const sets = [], vals = [];
+    if ("category" in body && CATEGORIES.has(body.category)) { sets.push("category = ?"); vals.push(body.category); }
+    if ("note" in body) { sets.push("note = ?"); vals.push(text(body.note, 300) || null); }
+    if (!sets.length) return bad("Nothing to change");
+    await db.batch([
+      db.prepare(`UPDATE places SET ${sets.join(", ")} WHERE id = ? AND trip_id = ?`).bind(...vals, parts[3], tripId),
+      bump(db, tripId),
+    ]);
+    return json({ ok: true });
+  }
+
+  // DELETE /api/trips/:id/places/:pid
+  if (parts[2] === "places" && parts[3] && method === "DELETE") {
+    await db.batch([
+      db.prepare("DELETE FROM places WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
+      db.prepare("DELETE FROM votes WHERE place_id = ? AND trip_id = ?").bind(parts[3], tripId),
+      bump(db, tripId),
+    ]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/votes {placeId, voter, value: 1 | -1 | 0}
+  if (parts[2] === "votes" && method === "POST") {
+    const voter = me || text(body.voter, 40);
+    const placeId = text(body.placeId, 20);
+    const value = Number(body.value);
+    if (!voter || !placeId || ![1, -1, 0].includes(value)) return bad("A vote needs a name, a place and yes or no");
+    const place = await db.prepare("SELECT 1 FROM places WHERE id = ? AND trip_id = ?").bind(placeId, tripId).first();
+    if (!place) return bad("Place not found", 404);
+    const stmt = value === 0
+      ? db.prepare("DELETE FROM votes WHERE place_id = ? AND voter = ?").bind(placeId, voter)
+      : db.prepare("INSERT OR REPLACE INTO votes (trip_id, place_id, voter, value) VALUES (?, ?, ?, ?)").bind(tripId, placeId, voter, value);
+    await db.batch([stmt, bump(db, tripId)]);
+    return json({ ok: true });
+  }
+
+  // PUT /api/trips/:id/plan
+  if (parts[2] === "plan" && method === "PUT") {
+    const trip = await db.prepare("SELECT days FROM trips WHERE id = ?").bind(tripId).first();
+    const plan = body.plan === null ? null : cleanPlan(body.plan, trip.days);
+    if (body.plan !== null && !plan) return bad("Plan is not valid");
+    if (plan && me) plan.builtBy = me;
+    await db.prepare("UPDATE trips SET plan_json = ?, version = version + 1 WHERE id = ?")
+      .bind(plan ? JSON.stringify(plan) : null, tripId).run();
+    return json({ ok: true });
+  }
+
+  return bad("Not found", 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await handleApi(request, env);
+      } catch (err) {
+        console.error(err);
+        return bad("Something went wrong on the server", 500);
+      }
+    }
+    return env.ASSETS.fetch(request);
+  },
+};

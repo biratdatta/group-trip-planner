@@ -1,0 +1,89 @@
+# Group trip planner
+
+A small web app for planning a trip with friends, for any destination.
+
+- Make a trip: name, destination, number of days, group size, start date.
+- Share one link. Friends sign in with Google (or, if sign-in is off, type their name once).
+- Anyone adds places by name. The app finds them on a real map (OpenStreetMap).
+- Each place has its own page: a flat illustration, a small map, the weather there right now (Open-Meteo), drive time from your stay, nearby photos (Wikimedia Commons), and Route and Reviews buttons that open Google Maps.
+- Five tabs: Home (top picks and all places), Map, Plan, People and Settings.
+- "Ideas nearby" lists well-known spots in the destination or around a place, one tap to add.
+- Everyone votes Yes or No. A place is **In** when more people say yes than no.
+- "Make the plan" splits the places that are in across the days by area and orders each day for the shortest drive from your stay and back. Each day has an "Open in Google Maps" button for turn-by-turn directions. Anyone can move a stop to another day.
+- Changes show up on everyone's phone within about 5 seconds.
+
+## Cost
+
+Runs on Cloudflare's free plan (Workers + D1). The map, search, routes, photos and ideas use free public services with no API key:
+
+| What | Service | Key needed |
+|---|---|---|
+| Map | OpenStreetMap tiles | No |
+| Search | Photon (komoot) | No |
+| Routes and drive times | OSRM public server | No |
+| Ideas | Overpass API | No |
+| Photos | Wikimedia Commons | No |
+| Weather now | Open-Meteo | No |
+| Ratings inside the app (optional) | Google Places API (New) | Yes, with billing on |
+
+These free services are shared and rate-limited, which is fine for a group of friends. If one is busy, the app falls back to straight-line estimates (shown dashed on the map, marked "estimate").
+
+## Put it live (once)
+
+You need Node.js 18+ and a free Cloudflare account.
+
+```bash
+bash deploy.sh
+```
+
+This signs you in to Cloudflare in your browser, creates the database, and publishes the app. It prints your link, like `https://group-trip-planner.<your-subdomain>.workers.dev`. Run it again after any change.
+
+## Google sign-in
+
+With sign-in on, everyone signs in with their Google account before they see a trip. Their Google name and photo show next to what they add and how they vote, and nobody can vote under someone else's name. If two people share a name, the second one gets their email name added, like "Asha (asha.k)".
+
+It's off until you add a Client ID. While it's off, people type their name as before.
+
+1. Go to Google Cloud Console → **APIs & Services → OAuth consent screen**. Pick **External**, give the app a name and your email. Basic sign-in (name, email, photo) needs no review. While the app is in "Testing", only the test users you add can sign in, so add your friends there, or press **Publish app**.
+2. Go to **Credentials → Create credentials → OAuth client ID → Web application**. Under **Authorized JavaScript origins** add:
+   - `http://localhost` and `http://localhost:8787` (for running it on your Mac)
+   - your live link, like `https://group-trip-planner.<your-subdomain>.workers.dev`
+   
+   You don't need any redirect URIs.
+3. Copy the Client ID (it ends in `.apps.googleusercontent.com`) into `wrangler.jsonc`:
+   ```jsonc
+   "vars": { "GOOGLE_CLIENT_ID": "1234-abc.apps.googleusercontent.com" },
+   ```
+4. Run `npx wrangler dev` (open **http://localhost:8787**, not 127.0.0.1) or `bash deploy.sh`.
+
+How it works: the page gets a signed token from Google, the Worker checks the signature with Google's public keys, then keeps a 30-day session in the D1 database and an HttpOnly cookie. No password or secret is stored, and there's no extra setup.
+
+## Optional: Google ratings and photos inside the app
+
+Without a key, each place has a "Photos & reviews" button that opens its Google Maps page for free. To show the Google star rating and a Google photo inside the app instead:
+
+1. In Google Cloud, enable **Places API (New)**, turn on billing, and create an API key restricted to that API.
+2. `npx wrangler secret put GOOGLE_PLACES_KEY` and paste the key.
+
+Results are cached for 6 hours per place. Google charges per call above its free monthly usage, so check Google's current pricing before turning this on.
+
+## Run locally
+
+```bash
+npm install
+npx wrangler dev        # http://localhost:8787
+npm test                # planner tests
+```
+
+Opening `public/index.html` without the Worker runs a demo mode that keeps everything in that browser.
+
+## Files
+
+- `src/worker.js`: the API (trips, places, votes, plan) on D1. Tables are created on first use.
+- `src/auth.js`: Google sign-in: checks Google's token and keeps sessions.
+- `public/js/app.js`: the page.
+- `public/js/providers.js`: map search, routes, photos, ideas.
+- `public/js/art.js`: the flat illustrations, drawn in code.
+- `public/js/planner.js`: splits places into days and orders each day.
+- `public/js/store.js`: shared (Cloudflare) and demo (this browser) storage.
+- `public/js/sample.js`: the sample Goa trip used only in demo mode.

@@ -1,0 +1,118 @@
+// Two stores with the same methods:
+//  - RemoteStore talks to the Cloudflare Worker, so the whole group shares one trip.
+//  - DemoStore keeps everything in this browser, for trying the app before it is live.
+import { SAMPLE_TRIP } from "./sample.js";
+
+async function call(method, path, body) {
+  const r = await fetch(`/api/${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "me" && !path.startsWith("auth/")) window.dispatchEvent(new Event("gtp-signed-out"));
+  if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; throw e; }
+  return data;
+}
+
+export class RemoteStore {
+  constructor(health) { this.demo = false; this.google = !!health?.google; this.auth = health?.auth || null; }
+  // Google sign-in (only when the server has a Client ID set)
+  me() { return call("GET", "me").then((d) => d.user).catch((e) => { if (e.status === 401) return null; throw e; }); }
+  signIn(credential) { return call("POST", "auth/google", { credential }).then((d) => d.user); }
+  signOut() { return call("POST", "auth/logout", {}); }
+  createTrip(t) { return call("POST", "trips", t); }
+  getTrip(id) { return call("GET", `trips/${id}`); }
+  version(id) { return call("GET", `trips/${id}/version`).then((d) => d.version); }
+  updateTrip(id, patch) { return call("PUT", `trips/${id}`, patch); }
+  join(id, name) { return call("POST", `trips/${id}/members`, { name }); }
+  addPlace(id, place) { return call("POST", `trips/${id}/places`, place); }
+  updatePlace(id, pid, patch) { return call("PUT", `trips/${id}/places/${pid}`, patch); }
+  deletePlace(id, pid) { return call("DELETE", `trips/${id}/places/${pid}`); }
+  vote(id, v) { return call("POST", `trips/${id}/votes`, v); }
+  savePlan(id, plan) { return call("PUT", `trips/${id}/plan`, { plan }); }
+}
+
+// ---- demo store (this browser only) ------------------------------------------------
+const KEY = "group-trip-demo-v1";
+let memory = null;
+function load() {
+  try { const raw = localStorage.getItem(KEY); if (raw) return JSON.parse(raw); } catch {}
+  return memory || { trips: { [SAMPLE_TRIP.trip.id]: structuredClone(SAMPLE_TRIP) } };
+}
+function save(db) {
+  memory = db;
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {}
+}
+const rid = (n) => Math.random().toString(36).slice(2, 2 + n).padEnd(n, "x");
+
+export class DemoStore {
+  constructor() { this.demo = true; this.google = false; this.auth = null; }
+  _with(id, fn) {
+    const db = load();
+    const t = db.trips[id];
+    if (!t) throw new Error("Trip not found");
+    const out = fn(t);
+    t.trip.version++;
+    save(db);
+    return Promise.resolve(out ?? { ok: true });
+  }
+  async createTrip(t) {
+    const db = load();
+    const id = rid(8);
+    db.trips[id] = {
+      trip: { id, name: t.name, destination: t.destination, center: t.center || null, bbox: t.bbox || null,
+        days: t.days || 3, startDate: t.startDate || null, groupSize: t.groupSize || null, base: null, plan: null, version: 1 },
+      places: [], votes: [],
+      members: t.creator ? [{ name: t.creator, joined_at: new Date().toISOString() }] : [],
+    };
+    save(db);
+    return { id };
+  }
+  async getTrip(id) {
+    const t = load().trips[id];
+    if (!t) throw new Error("Trip not found");
+    return structuredClone(t);
+  }
+  async version(id) { return load().trips[id]?.trip.version ?? 0; }
+  updateTrip(id, patch) { return this._with(id, (t) => { Object.assign(t.trip, patch); }); }
+  join(id, name) {
+    return this._with(id, (t) => { if (!t.members.some((m) => m.name === name)) t.members.push({ name, joined_at: new Date().toISOString() }); });
+  }
+  addPlace(id, p) {
+    return this._with(id, (t) => {
+      const dupe = p.sourceId && t.places.find((x) => x.source_id === p.sourceId);
+      if (dupe) return { id: dupe.id, duplicate: true };
+      const pid = rid(10);
+      t.places.push({ id: pid, name: p.name, category: p.category || "other", lat: p.lat, lon: p.lon, address: p.address || null,
+        source_id: p.sourceId || null, note: p.note || null, added_by: p.addedBy || null, created_at: new Date().toISOString() });
+      if (p.addedBy) t.votes.push({ place_id: pid, voter: p.addedBy, value: 1 });
+      return { id: pid };
+    });
+  }
+  updatePlace(id, pid, patch) { return this._with(id, (t) => { Object.assign(t.places.find((p) => p.id === pid) || {}, patch); }); }
+  deletePlace(id, pid) {
+    return this._with(id, (t) => { t.places = t.places.filter((p) => p.id !== pid); t.votes = t.votes.filter((v) => v.place_id !== pid); });
+  }
+  vote(id, { placeId, voter, value }) {
+    return this._with(id, (t) => {
+      t.votes = t.votes.filter((v) => !(v.place_id === placeId && v.voter === voter));
+      if (value) t.votes.push({ place_id: placeId, voter, value });
+    });
+  }
+  savePlan(id, plan) { return this._with(id, (t) => { t.trip.plan = plan; }); }
+  reset() { try { localStorage.removeItem(KEY); } catch {} memory = null; }
+}
+
+export async function pickStore() {
+  try {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 4000);
+    const r = await fetch("/api/health", { signal: ctrl.signal });
+    if (r.ok) {
+      const h = await r.json();
+      if (h.ok) return new RemoteStore(h);
+    }
+  } catch {}
+  return new DemoStore();
+}
