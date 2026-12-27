@@ -6,7 +6,7 @@ import {
 } from "./providers.js";
 import { haversineKm, estimateDrive, tally } from "./planner.js";
 import { sceneSvg, placeArt, sceneKey } from "./art.js";
-import { DURATION, THEMES, CUSTOM_KINDS, cleanPrefs, dayWindow, travelMinutes, recomputeTimes, dayWarnings, planItinerary, weatherSwaps, itineraryText, toMin, fromMin, fmtDur } from "./itinerary.js";
+import { DURATION, THEMES, CUSTOM_KINDS, cleanPrefs, dayWindow, travelMinutes, recomputeTimes, dayWarnings, planItineraryMulti, dayEnds, stayForNight, weatherSwaps, itineraryText, toMin, fromMin, fmtDur } from "./itinerary.js";
 import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv, splitByWeights, splitByPercent, itemizedSplit, convertSplit, pairwiseDebts, spendingStats, upiLink, UPI_RE } from "./money.js";
 
 const APP = "Roamies";
@@ -155,9 +155,12 @@ function drawBigMap(fit) {
       .on("click", () => openPlace(p.id)).addTo(bigLayer);
     pts.push([p.lat, p.lon]);
   }
-  if (trip.base) {
-    L.marker([trip.base.lat, trip.base.lon], { icon: pinIcon("base", "H"), title: trip.base.name, zIndexOffset: 500 }).bindTooltip(esc(trip.base.name)).addTo(bigLayer);
-    pts.push([trip.base.lat, trip.base.lon]);
+  const stays = [trip.base, ...Object.values(cleanPrefs(trip.prefs).stays)].filter(Boolean);
+  const seen = new Set();
+  for (const st of stays) {
+    const k = `${st.lat},${st.lon}`; if (seen.has(k)) continue; seen.add(k);
+    L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name, zIndexOffset: 500 }).bindTooltip(esc(st.name)).addTo(bigLayer);
+    pts.push([st.lat, st.lon]);
   }
   if (fit) fitTo(bigMap, pts, trip);
 }
@@ -555,6 +558,7 @@ const KIND_ICON = {
 const kindIcon = (k) => `<span class="k-ic k-${esc(k || "other")}"><svg viewBox="0 0 24 24">${KIND_ICON[k] || KIND_ICON.other}</svg></span>`;
 const itemName = (it) => (it.type === "place" ? placeById(it.placeId)?.name || "Removed place" : it.title);
 const winFor = (di) => dayWindow(di, S.data.trip.days, prefsNow());
+const endsFor = (di) => dayEnds(di, S.data.trip.base, prefsNow());
 const travelFn = () => { const m = prefsNow().mode; return (a, b) => travelMinutes(a, b, m); };
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -562,7 +566,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 function dayItems(d, di) {
   if (Array.isArray(d.items)) return d.items;
   const items = (d.stops || []).filter((id) => placeById(id)).map((id) => ({ id: `p-${id}`, type: "place", placeId: id, dur: DURATION[placeById(id).category] ?? 60 }));
-  return recomputeTimes(items, { base: S.data.trip.base, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+  return recomputeTimes(items, { base: endsFor(di).start, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
 }
 const placeOfForWarn = (id) => placeById(id);
 const dayEnd = (items) => (items.length ? items[items.length - 1].start + (items[items.length - 1].dur || 0) : 0);
@@ -619,7 +623,7 @@ function runningLate() {
         if (k < 0) return toast("Nothing left to skip.");
         const [gone] = items.splice(k, 1);
         if (gone.type === "place") plan.unplaced = [...new Set([...(plan.unplaced || []), gone.placeId])];
-        const rest = recomputeTimes(items.slice(k), { base: items[k - 1] ? null : S.data.trip.base, window: { start: items[k - 1] ? items[k - 1].start + items[k - 1].dur : now, end: winFor(di).end }, prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+        const rest = recomputeTimes(items.slice(k), { base: items[k - 1] ? null : endsFor(di).start, window: { start: items[k - 1] ? items[k - 1].start + items[k - 1].dur : now, end: winFor(di).end }, prefs: prefsNow(), locOf: placeById, travel: travelFn() });
         items.splice(k, items.length - k, ...rest);
       }
       plan.days[di].items = items;
@@ -662,7 +666,15 @@ function renderPlan() {
   document.querySelectorAll("#tab-plan .org-only").forEach((el) => (el.hidden = !isOrg()));
   $("planOrgNote").hidden = isOrg();
   $("planOrgNote").textContent = `${orgName()} made this trip, so they set the stay and make the plan. You can vote on places, say who's coming each day and comment on days.`;
-  $("baseName").textContent = trip.base ? trip.base.name : "Not set yet";
+  const nights = Math.max(1, trip.days - 1);
+  const segs = [];
+  for (let n = 0; n < nights; n++) { const st = stayForNight(n, trip.base, pr); const last = segs[segs.length - 1]; if (last && st && last.st && last.st.lat === st.lat && last.st.lon === st.lon) last.to = n; else segs.push({ st, from: n, to: n }); }
+  const multi = segs.length > 1;
+  $("baseName").innerHTML = !trip.base && !multi ? "Not set yet" : multi
+    ? segs.map((s) => `${esc(s.st?.name || "Not set")} <small class="nights">night${s.from === s.to ? ` ${s.from + 1}` : `s ${s.from + 1}–${s.to + 1}`}</small>`).join('<span class="arrow">→</span>')
+    : esc(trip.base.name);
+  $("staysBtn").hidden = !isOrg() || trip.days < 2 || !trip.base;
+  $("staysBtn").textContent = multi ? "Change stays by night" : "Staying somewhere else some nights?";
   const stays = places.filter((p) => p.category === "stay");
   $("stayChips").innerHTML = stays.map((s) => `<button class="chip" data-stay="${esc(s.id)}">Stay at ${esc(s.name)}</button>`).join("");
   $("stayChips").hidden = !stays.length || !isOrg();
@@ -674,6 +686,8 @@ function renderPlan() {
   $("prefsEdit")?.addEventListener("click", editPrefs);
   const plan = trip.plan;
   $("planShare").hidden = !plan;
+  $("resetPlan").hidden = !plan || !isOrg();
+  $("buildPlan").textContent = plan ? "Update the plan" : "Make the plan";
   $("unplacedBox").innerHTML = "";
   $("wxBox").innerHTML = "";
   if (!plan) {
@@ -729,6 +743,68 @@ function renderPlan() {
   });
 }
 
+// Reset: rebuild from scratch (dropping locks and your own items), or clear the plan completely.
+function resetPlan() {
+  dialog(`<h2 class="h1 dlg-title">Reset the plan?</h2><p class="dlg-text">This changes the plan for everyone. Votes, places, comments and expenses aren't touched.</p>
+    <button class="opt" data-r="fresh">Start fresh<small class="opt-sub">Make a brand-new plan from the current votes, ignoring locked times and items you added by hand.</small></button>
+    <button class="opt danger-opt" data-r="clear">Clear the plan<small class="opt-sub">Remove every day's plan. You can make a new one any time.</small></button>`,
+    (close) => document.querySelectorAll("#dialogBody [data-r]").forEach((b) => (b.onclick = async () => {
+      close();
+      if (b.dataset.r === "clear") {
+        await busy(null, async () => { await S.store.savePlan(S.tripId, null); await reload(); toast("Plan cleared"); });
+      } else {
+        await busy(null, async () => {
+          const old = S.data.trip.plan;
+          // Drop hand-made items and locks, keep who's coming, then plan again.
+          await S.store.savePlan(S.tripId, { ...old, days: old.days.map((d) => ({ stops: [], attendees: d.attendees || null })) });
+          await reload();
+          await buildPlan();
+          toast("Fresh plan made");
+        });
+      }
+    })));
+}
+function editStays() {
+  const t = S.data.trip, pr = prefsNow();
+  const nights = t.days - 1;
+  const opts = new Map();
+  const addOpt = (s) => { if (s?.lat == null) return; opts.set(`${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)}`, { name: s.name, lat: +s.lat, lon: +s.lon }); };
+  addOpt(t.base);
+  S.data.places.filter((p) => p.category === "stay").forEach(addOpt);
+  Object.values(pr.stays).forEach(addOpt);
+  const keyOf = (s) => (s ? `${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)}` : "");
+  const rows = () => Array.from({ length: nights }, (_, n) => {
+    const cur = keyOf(stayForNight(n, t.base, { stays: S._stayDraft }));
+    return `<li><span class="grow"><b>Night ${n + 1}</b><small>${esc(dayDate(n, { weekday: "short", day: "numeric", month: "short" }) || `after Day ${n + 1}`)}</small></span>
+      <select data-night="${n}">${[...opts].map(([k, s]) => `<option value="${esc(k)}" ${k === cur ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></li>`;
+  }).join("");
+  S._stayDraft = { ...pr.stays };
+  dialog(`<h2 class="h1 dlg-title">Where are you sleeping?</h2><p class="dlg-text">Pick a stay for each night. Make the plan puts places on days near that night's stay, and moving days start at the old stay and end at the new one.</p>
+    <ul class="nights-list" id="nList">${rows()}</ul>
+    <div class="search-wrap" style="margin:12px 0"><svg class="s-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="nSearch" class="pill-input" placeholder="Add another hotel or area" autocomplete="off"><ul id="nSearchList" class="suggest" hidden></ul></div>
+    <button class="btn orange big" id="nSave">Save stays</button>
+    ${Object.keys(pr.stays).length ? `<button class="btn ghost big" id="nReset" style="margin-top:8px">Same stay every night</button>` : ""}`, (close) => {
+    $("dialog").onclick = null;
+    const wire = () => $("nList").querySelectorAll("[data-night]").forEach((sel) => (sel.onchange = () => {
+      const n = +sel.dataset.night, s = opts.get(sel.value);
+      // Choosing a stay for a night also applies to the following nights until the next change.
+      const next = {};
+      for (const [k, v] of Object.entries(S._stayDraft)) if (+k < n) next[k] = v;
+      next[n] = s;
+      for (let m = n + 1; m < nights; m++) { const old = S._stayDraft[m]; if (old) { next[m] = old; } }
+      S._stayDraft = next; $("nList").innerHTML = rows(); wire();
+    }));
+    wire();
+    wireSearch($("nSearch"), $("nSearchList"), { bias: tripBias, onPick: (r) => { addOpt({ name: r.name, lat: r.lat, lon: r.lon }); $("nSearch").value = ""; $("nList").innerHTML = rows(); wire(); toast(`${r.name} added. Pick it for the nights you're there.`); } });
+    $("nSave").onclick = () => {
+      // Store only the nights where the stay changes; the main stay covers the rest.
+      const clean = {}; let prev = keyOf(t.base);
+      for (let n = 0; n < nights; n++) { const s = stayForNight(n, t.base, { stays: S._stayDraft }); const k = keyOf(s); if (k !== prev) clean[n] = s; prev = k; }
+      close(); savePrefsPatch({ stays: clean }, Object.keys(clean).length ? "Stays saved. Tap Make the plan to plan around them." : "Same stay every night");
+    };
+    $("nReset")?.addEventListener("click", () => { close(); savePrefsPatch({ stays: {} }, "Same stay every night"); });
+  });
+}
 function editPrefs() {
   const pr = prefsNow();
   dialog(`<h2 class="h1 dlg-title">How do you like to travel?</h2><p class="dlg-text">Make the plan uses these. Pins and themed days are set on each place and day.</p>
@@ -769,9 +845,9 @@ function thin(geom, max = 500) {
   out.push(geom[geom.length - 1]);
   return r(out);
 }
-async function routeDay(stops) {
-  const b = S.data.trip.base;
-  const pts = b ? [b, ...stops, b] : stops;
+async function routeDay(stops, di = 0) {
+  const { start, end } = endsFor(di);
+  const pts = [...(start ? [start] : []), ...stops, ...(end ? [end] : [])];
   if (pts.length < 2) return { km: 0, minutes: 0, geometry: pts.map((p) => [p.lat, p.lon]), estimated: false };
   if (prefsNow().mode === "drive") {
     try {
@@ -802,7 +878,7 @@ async function buildPlan() {
     try {
       const m = await travelMatrix([origin, ...withVotes]);
       const idx = new Map(withVotes.map((p, i) => [p.id, i + 1]));
-      const key = (x) => (x === b || !x?.id ? 0 : idx.get(x.id));
+      const key = (x) => (x?.id ? idx.get(x.id) : x && b && x.lat === b.lat && x.lon === b.lon ? 0 : undefined);
       travel = (x, y) => { const i = key(x), j = key(y); return i != null && j != null && m[i]?.[j] < 1e5 ? travelMinutes(x, y, "drive", m[i][j]) : travelMinutes(x, y, "drive"); };
     } catch {}
   }
@@ -814,11 +890,17 @@ async function buildPlan() {
     const k = d.items.filter((x) => (x.locked && (x.type === "custom" || placeById(x.placeId))) || (x.type === "custom" && !x.auto));
     if (k.length) keep[i] = k.map((x) => ({ ...x, locked: true }));
   });
-  const res = planItinerary({ places: withVotes, base: b, days: t.days, prefs: pr, keep, travel });
+  const res = planItineraryMulti({ places: withVotes, base: b, days: t.days, prefs: pr, keep, travel });
+  // Moving day: start with checking out and moving to the next stay.
+  res.days.forEach((d, i) => {
+    const e = endsFor(i);
+    if (!e.moving || d.items.some((x) => x.kind === "checkin" && x.auto)) return;
+    d.items = retime([{ id: `auto-move-${i}`, type: "custom", kind: "checkin", title: `Check out and move to ${e.end.name}`, dur: 60, auto: true }, ...d.items], i);
+  });
   const days = [];
   for (let i = 0; i < res.days.length; i++) {
     const d = res.days[i];
-    days.push({ ...d, attendees: old?.days?.[i]?.attendees || null, ...(await routeDay(d.stops.map(placeById).filter(Boolean))) });
+    days.push({ ...d, attendees: old?.days?.[i]?.attendees || null, ...(await routeDay(d.stops.map(placeById).filter(Boolean), i)) });
   }
   await S.store.savePlan(S.tripId, { version: 2, builtAt: new Date().toISOString(), builtBy: S.me, includeUndecided: incl, unplaced: res.unplaced, days });
   await reload();
@@ -830,7 +912,7 @@ async function buildPlan() {
 
 // Edit helpers (organizer). Each edit recalculates times and saves for everyone.
 function retime(items, di) {
-  return recomputeTimes(items, { base: S.data.trip.base, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+  return recomputeTimes(items, { base: endsFor(di).start, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
 }
 async function editDay(di, fn, msg) {
   const plan = structuredClone(S.data.trip.plan);
@@ -838,7 +920,7 @@ async function editDay(di, fn, msg) {
   const extra = fn(plan) || [];
   for (const i of new Set([di, ...extra])) {
     plan.days[i].items = retime(plan.days[i].items, i);
-    Object.assign(plan.days[i], await routeDay(plan.days[i].items.filter((x) => x.type === "place").map((x) => placeById(x.placeId)).filter(Boolean)));
+    Object.assign(plan.days[i], await routeDay(plan.days[i].items.filter((x) => x.type === "place").map((x) => placeById(x.placeId)).filter(Boolean), i));
   }
   await savePlan(plan, msg);
 }
@@ -899,11 +981,14 @@ function renderDayPage(di, refresh) {
       const pts = [];
       if (d.geometry?.length > 1) L.polyline(d.geometry, { color, weight: 5, dashArray: d.estimated ? "8 8" : null }).addTo(m);
       stops.forEach((p, i) => { L.marker([p.lat, p.lon], { icon: pinIcon("in", String(i + 1), color) }).on("click", () => openPlace(p.id)).addTo(m); pts.push([p.lat, p.lon]); });
-      if (b) { L.marker([b.lat, b.lon], { icon: pinIcon("base", "H") }).addTo(m); pts.push([b.lat, b.lon]); }
+      for (const st of [endsFor(di).start, endsFor(di).end].filter((x, k, arr) => x && (k === 0 || arr[0]?.lat !== x.lat || arr[0]?.lon !== x.lon))) {
+        L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name }).bindTooltip(esc(st.name)).addTo(m); pts.push([st.lat, st.lon]);
+      }
       setTimeout(() => { m.invalidateSize(); fitTo(m, d.geometry?.length > 1 ? d.geometry : pts, S.data.trip); }, 60);
     }
   }
-  const link = !stops.length ? null : b ? googleDirectionsLink(b, [...stops, b]) : stops.length > 1 ? googleDirectionsLink(stops[0], stops.slice(1)) : googleDirectionsLink(null, stops);
+  const ends = endsFor(di);
+  const link = !stops.length ? null : ends.start ? googleDirectionsLink(ends.start, [...stops, ...(ends.end ? [ends.end] : [])]) : stops.length > 1 ? googleDirectionsLink(stops[0], stops.slice(1)) : googleDirectionsLink(null, stops);
   const travelTotal = items.reduce((s, i) => s + (i.travel || 0), 0);
   const members = S.data.members.map((m) => m.name);
   const att = d.attendees || members;
@@ -926,7 +1011,8 @@ function renderDayPage(di, refresh) {
       ${d.attendees && d.attendees.length < members.length ? `<p class="hint small">Expenses dated this day split between these people by default.</p>` : ""}
     </div>
     <div class="tl-head"><h3 class="list-title" style="margin:0">Timeline</h3>${org && items.length ? `<button class="link" id="dRetime">Recalculate times</button>` : ""}</div>
-    ${b && items.length ? `<p class="tl-edge">${fromMin(items[0].start - (items[0].travel || 0))} · leave ${esc(b.name)}</p>` : ""}
+    ${ends.moving ? `<p class="move-note">Moving day: from ${esc(ends.start.name)} to ${esc(ends.end.name)}</p>` : ""}
+    ${ends.start && items.length ? `<p class="tl-edge">${fromMin(items[0].start - (items[0].travel || 0))} · leave ${esc(ends.start.name)}</p>` : ""}
     <ol class="timeline">${items.map((it, k) => {
       const p = it.type === "place" ? placeById(it.placeId) : null;
       if (it.type === "place" && !p) return "";
@@ -943,18 +1029,16 @@ function renderDayPage(di, refresh) {
               ${it.locked ? `<span class="lock-tag">Locked</span>` : ""}</div>
             ${p ? `<a class="round sm-round" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open ${esc(p.name)} in Google Maps" href="${esc(googleSearchLink(p, S.data.trip.destination))}"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></a>` : ""}
           </div>
-          ${org ? `<input class="tl-note" data-note="${k}" placeholder="Add a note (book a table, carry cash…)" maxlength="200" value="${esc(it.note || "")}">` : it.note ? `<p class="tl-note-text">${esc(it.note)}</p>` : ""}
+          ${it.note ? `<p class="tl-note-text">${esc(it.note)}</p>` : ""}
           ${org ? `<div class="tl-tools">
-            <button class="tool" data-up="${k}" ${k === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button class="tool" data-down="${k}" ${k === items.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
-            <select class="tool" data-dur="${k}" aria-label="How long">${[15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300].concat(it.dur || []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === it.dur ? "selected" : ""}>${fmtDur(v)}</option>`).join("")}</select>
-            <button class="tool ${it.locked ? "on" : ""}" data-lock="${k}">${it.locked ? "Unlock" : "Lock time"}</button>
-            <button class="tool" data-with="${k}">Who</button>
-            ${plan.days.length > 1 ? `<select class="tool" data-moveto="${k}" aria-label="Move to another day"><option value="">Move to…</option>${plan.days.map((_, j) => (j === di ? "" : `<option value="${j}">Day ${j + 1}</option>`)).join("")}</select>` : ""}
-            <button class="tool danger-tool" data-del="${k}">${it.type === "place" ? "Remove" : "Delete"}</button>
+            <button class="tool icon" data-up="${k}" ${k === 0 ? "disabled" : ""} aria-label="Move earlier" title="Move earlier">↑</button>
+            <button class="tool icon" data-down="${k}" ${k === items.length - 1 ? "disabled" : ""} aria-label="Move later" title="Move later">↓</button>
+            <select class="tool" data-dur="${k}" aria-label="How long">${[15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300].concat(it.dur || []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === it.dur ? "selected" : ""}>${v < 60 ? `${v} min` : `${Math.floor(v / 60)} h${v % 60 ? ` ${v % 60}` : ""}`}</option>`).join("")}</select>
+            <button class="tool more" data-more="${k}" aria-label="More options for ${esc(itemName(it))}"><span class="more-l">More</span><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
           </div>` : ""}
         </div>
       </li>`; }).join("")}</ol>
-    ${b && items.length ? `<p class="tl-edge">${fromMin(dayEnd(items))} · head back to ${esc(b.name)}</p>` : ""}
+    ${ends.end && items.length ? `<p class="tl-edge">${fromMin(dayEnd(items))} · ${ends.moving ? "check in at" : "head back to"} ${esc(ends.end.name)}</p>` : ""}
     ${!items.length ? `<p class="desc" style="margin-top:6px">Nothing planned yet.</p>` : ""}
     ${org ? `<button class="btn ghost big" id="dAdd" style="margin-top:12px">+ Add to this day</button>` : ""}
     ${link ? `<a class="btn orange big maps-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}
@@ -984,12 +1068,33 @@ function renderDayPage(di, refresh) {
   body.querySelectorAll("[data-up]").forEach((x) => (x.onclick = () => at(+x.dataset.up)((its) => { const k = +x.dataset.up; [its[k - 1], its[k]] = [its[k], its[k - 1]]; })));
   body.querySelectorAll("[data-down]").forEach((x) => (x.onclick = () => at(+x.dataset.down)((its) => { const k = +x.dataset.down; [its[k + 1], its[k]] = [its[k], its[k + 1]]; })));
   body.querySelectorAll("[data-dur]").forEach((x) => (x.onchange = () => at(0)((its) => { its[+x.dataset.dur].dur = +x.value; })));
-  body.querySelectorAll("[data-lock]").forEach((x) => (x.onclick = () => at(0)((its) => { const it = its[+x.dataset.lock]; it.locked = !it.locked; })));
+  body.querySelectorAll("[data-more]").forEach((x) => (x.onclick = () => stopMenu(di, +x.dataset.more)));
   body.querySelectorAll("[data-time]").forEach((x) => (x.onchange = () => { if (!x.value) return; at(0)((its) => { const it = its[+x.dataset.time]; it.start = toMin(x.value); it.locked = true; its.sort((a, b2) => (a.locked && b2.locked ? a.start - b2.start : 0)); }); }));
-  body.querySelectorAll("[data-note]").forEach((x) => (x.onchange = () => at(0)((its) => { its[+x.dataset.note].note = x.value.trim(); })));
-  body.querySelectorAll("[data-del]").forEach((x) => (x.onclick = () => at(0)((its, pl) => { const [g] = its.splice(+x.dataset.del, 1); if (g.type === "place") pl.unplaced = [...new Set([...(pl.unplaced || []), g.placeId])]; })));
-  body.querySelectorAll("[data-moveto]").forEach((x) => (x.onchange = () => { if (x.value === "") return; const to = +x.value; editDay(di, (pl) => { const [g] = pl.days[di].items.splice(+x.dataset.moveto, 1); pl.days[to].items.push({ ...g, locked: false }); return [to]; }, `Moved to Day ${to + 1}`); }));
-  body.querySelectorAll("[data-with]").forEach((x) => (x.onclick = () => whoDialog(di, +x.dataset.with)));
+}
+
+// One stop's extra options (organizer): note, lock, who, move, remove.
+function stopMenu(di, k) {
+  const plan = S.data.trip.plan;
+  const it = dayItems(plan.days[di], di)[k];
+  if (!it) return;
+  const isPlace = it.type === "place";
+  dialog(`<h2 class="h1 dlg-title">${esc(itemName(it))}</h2><p class="dlg-text">${fromMin(it.start)} · ${fmtDur(it.dur || 0)}${it.locked ? " · time locked" : ""}</p>
+    <form id="smNote" class="copy-row" autocomplete="off"><input id="smNoteIn" class="pill-input plain" maxlength="200" placeholder="Add a note: book a table, carry cash…" value="${esc(it.note || "")}"><button class="btn orange" type="submit">Save</button></form>
+    <div class="sm-opts">
+      <button class="opt" data-a="lock">${it.locked ? "Unlock the time" : "Lock this time"}<small class="opt-sub">${it.locked ? "Let it move when times are recalculated." : "Keeps it at this time, even when you re-plan."}</small></button>
+      <button class="opt" data-a="who">Who's doing this?<small class="opt-sub">${it.with?.length ? `Only ${esc(it.with.join(", "))}` : "Everyone. Pick a few if the group splits up."}</small></button>
+      ${plan.days.length > 1 ? `<label class="opt sm-move">Move to <select id="smMove"><option value="">another day…</option>${plan.days.map((_, j) => (j === di ? "" : `<option value="${j}">Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`)).join("")}</select></label>` : ""}
+      <button class="opt danger-opt" data-a="del">${isPlace ? "Remove from this day" : "Delete"}<small class="opt-sub">${isPlace ? "It moves to Didn't fit, so you can add it back later." : "Removes it from the timeline."}</small></button>
+    </div>`, (close) => {
+    $("smNote").onsubmit = (e) => { e.preventDefault(); const v = $("smNoteIn").value.trim(); close(); editDay(di, (pl) => { pl.days[di].items[k].note = v; }, v ? "Note saved" : "Note removed"); };
+    $("smMove")?.addEventListener("change", (e) => { if (e.target.value === "") return; const to = +e.target.value; close(); editDay(di, (pl) => { const [g] = pl.days[di].items.splice(k, 1); pl.days[to].items.push({ ...g, locked: false }); return [to]; }, `Moved to Day ${to + 1}`); });
+    document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = () => {
+      close();
+      if (b.dataset.a === "lock") editDay(di, (pl) => { const x = pl.days[di].items[k]; x.locked = !x.locked; }, it.locked ? "Time unlocked" : "Time locked");
+      if (b.dataset.a === "who") whoDialog(di, k);
+      if (b.dataset.a === "del") editDay(di, (pl) => { const [g] = pl.days[di].items.splice(k, 1); if (g.type === "place") pl.unplaced = [...new Set([...(pl.unplaced || []), g.placeId])]; }, isPlace ? "Moved to Didn't fit" : "Deleted");
+    }));
+  });
 }
 
 async function setAttendance(di, name, coming) {
@@ -1707,8 +1812,10 @@ function wireTrip() {
       () => toast("Location wasn't shared. Search for your stay instead."), { timeout: 10000 });
   };
   $("buildPlan").onclick = (e) => busy(e.currentTarget, buildPlan);
+  $("staysBtn").onclick = editStays;
   $("stayChange").onclick = () => { $("baseInput").scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("baseInput").focus(), 250); toast("Search the new hotel or area, or use your location."); };
   $("printPlan").onclick = printPlan;
+  $("resetPlan").onclick = resetPlan;
   $("copyPlan").onclick = copyPlanText;
   $("settingsForm").onsubmit = (e) => {
     e.preventDefault();

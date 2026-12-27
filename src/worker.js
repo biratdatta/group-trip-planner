@@ -213,7 +213,7 @@ function cleanItem(it) {
     start: int(it.start, 0, 2880, 540), dur: int(it.dur, 0, 1440, 60), travel: int(it.travel, 0, 1440, 0),
     locked: !!it.locked, note: text(it.note, 200) || "",
   };
-  if (type === "place") { out.placeId = text(it.placeId, 20); if (!out.placeId) return null; }
+  if (type === "place") { out.placeId = text(it.placeId, 20); if (!out.placeId) return null; const e = int(it.earliest, 0, 1440, 0); if (e) out.earliest = e; }
   else { out.title = text(it.title, 80) || "Plan"; out.kind = ITEM_KINDS.has(it.kind) ? it.kind : "other"; if (it.auto) out.auto = true; }
   const w = names(it.with); if (w && w.length) out.with = w;
   return out;
@@ -250,8 +250,13 @@ function cleanPrefs(b) {
     start: hhmm(b.start, "09:00"), end: hhmm(b.end, "21:30"),
     mode: ["drive", "walk", "transit"].includes(b.mode) ? b.mode : "drive",
     breakAfternoon: !!b.breakAfternoon, shortEnds: b.shortEnds !== false,
-    pins: {}, themes: {},
+    pins: {}, themes: {}, stays: {},
   };
+  // Where you sleep on particular nights (day index -> place). Other nights use the main stay.
+  if (b.stays && typeof b.stays === "object") for (const [k, v] of Object.entries(b.stays).slice(0, 30)) {
+    const d = int(k, 0, 29, null), st = cleanBase(v);
+    if (d != null && st) out.stays[d] = st;
+  }
   if (b.pins && typeof b.pins === "object") for (const [k, v] of Object.entries(b.pins).slice(0, 300)) { const d = int(v, 0, 29, null); if (text(k, 20) && d != null) out.pins[text(k, 20)] = d; }
   if (b.themes && typeof b.themes === "object") for (const [k, v] of Object.entries(b.themes).slice(0, 30)) { const d = int(k, 0, 29, null); if (d != null && ["beach", "sight", "nature", "food", "shopping", "nightlife"].includes(v)) out.themes[d] = v; }
   return out;

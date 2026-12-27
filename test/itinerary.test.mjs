@@ -118,3 +118,26 @@ test("a night market goes in the evening even though it's shopping", () => {
   const items = scheduleDay({ places: day, base: { lat: 15.518, lon: 73.762 }, window: { start: 9 * 60, end: 23 * 60 }, prefs: {} });
   assert.ok(items.find((i) => i.placeId === "nm").start >= 19 * 60);
 });
+
+import { planItineraryMulti, dayEnds, stayForNight } from "../public/js/itinerary.js";
+test("several stays: places go to days near that night's stay", () => {
+  const north = { name: "Candolim", lat: 15.518, lon: 73.762 }, south = { name: "Palolem", lat: 15.01, lon: 74.02 };
+  const prefs = { stays: { 2: south }, pace: "normal" };
+  assert.equal(stayForNight(1, north, prefs).name, "Candolim");
+  assert.equal(stayForNight(3, north, prefs).name, "Palolem");
+  const e = dayEnds(2, north, prefs);
+  assert.ok(e.moving && e.start.name === "Candolim" && e.end.name === "Palolem");
+  const southPlaces = [P("palolem", "beach", 15.01, 74.02, 4), P("cola", "beach", 15.05, 74.0, 3), P("cabo", "sight", 15.02, 74.01, 2)];
+  const northPlaces = [P("fort", "sight", 15.49, 73.77, 5), P("baga", "beach", 15.555, 73.75, 6), P("chapora", "sight", 15.606, 73.737, 2)];
+  const plan = planItineraryMulti({ places: [...southPlaces, ...northPlaces], base: north, days: 4, prefs });
+  const southDays = new Set(plan.days.slice(2).flatMap((d) => d.stops));
+  const northDays = new Set(plan.days.slice(0, 2).flatMap((d) => d.stops));
+  for (const p of southPlaces) assert.ok(!northDays.has(p.id), `${p.id} should be in South Goa days`);
+  for (const p of northPlaces) assert.ok(!southDays.has(p.id), `${p.id} should be in North Goa days`);
+});
+
+test("recalculating keeps a stop's earliest sensible time (beach after a long drive)", () => {
+  const items = [{ id: "m", type: "custom", title: "Move", dur: 60 }, { id: "b", type: "place", placeId: "pal", dur: 150, earliest: 15 * 60 }];
+  const out = recomputeTimes(items, { base: { lat: 15.518, lon: 73.762 }, window: { start: 9 * 60, end: 21 * 60 }, prefs: {}, locOf: () => ({ lat: 15.01, lon: 74.02 }) });
+  assert.ok(out[1].start >= 15 * 60);
+});

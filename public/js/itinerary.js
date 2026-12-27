@@ -7,7 +7,7 @@ export const DURATION = { beach: 150, food: 75, sight: 90, nature: 120, nightlif
 export const PACE = { relaxed: 3, normal: 5, packed: 7 };
 export const THEMES = { beach: "Beach day", sight: "Heritage & sights", nature: "Nature day", food: "Food crawl", shopping: "Shopping day", nightlife: "Night out" };
 export const CUSTOM_KINDS = { flight: "Flight", train: "Train / bus", checkin: "Check-in / out", transport: "Pickup / rental", meal: "Meal", free: "Free time", other: "Other" };
-export const DEFAULT_PREFS = { pace: "normal", start: "09:00", end: "21:30", mode: "drive", breakAfternoon: false, shortEnds: true, pins: {}, themes: {} };
+export const DEFAULT_PREFS = { pace: "normal", start: "09:00", end: "21:30", mode: "drive", breakAfternoon: false, shortEnds: true, pins: {}, themes: {}, stays: {} };
 
 // Preferred clock time per type: sights and nature early (cooler, quieter), beaches toward sunset,
 // nightlife after dark. Food is lunch or dinner.
@@ -24,7 +24,7 @@ export function cleanPrefs(p) {
   const out = { ...DEFAULT_PREFS, ...(p || {}) };
   if (!PACE[out.pace]) out.pace = "normal";
   if (!["drive", "walk", "transit"].includes(out.mode)) out.mode = "drive";
-  out.pins = out.pins || {}; out.themes = out.themes || {};
+  out.pins = out.pins || {}; out.themes = out.themes || {}; out.stays = out.stays || {};
   return out;
 }
 
@@ -52,11 +52,11 @@ const centroidOf = (ps) => ps.length ? { lat: ps.reduce((s, p) => s + p.lat, 0) 
 const priority = (p) => (p.yes || 0) - (p.no || 0) + (p.yes || 0) * 0.01;
 
 // ---- 1. choose and group places into days ------------------------------------------------
-export function assignDays({ places, base, days, prefs }) {
+export function assignDays({ places, base, days, prefs, windowsFor }) {
   prefs = cleanPrefs(prefs);
   const maxStops = PACE[prefs.pace];
   const full = toMin(prefs.end) - toMin(prefs.start);
-  const windows = Array.from({ length: days }, (_, i) => dayWindow(i, days, prefs));
+  const windows = Array.from({ length: days }, (_, i) => (windowsFor ? windowsFor(i) : dayWindow(i, days, prefs)));
   const cap = windows.map((w) => ({ min: w.end - w.start, stops: Math.max(1, Math.round(maxStops * Math.min(1, (w.end - w.start) / Math.max(full, 60)))) }));
   const avgTravel = prefs.mode === "walk" ? 20 : prefs.mode === "transit" ? 30 : 25;
   const cost = (p) => (DURATION[p.category] ?? 60) + avgTravel;
@@ -229,13 +229,15 @@ export function scheduleDay({ places, base, window, prefs, kept = [], travel }) 
     maybeBreaks();
     const dur = p.dur ?? DURATION[p.category] ?? 60;
     let tr = tv(prev, p);
-    let start = Math.max(t + tr, EARLIEST[timeKind(p)] ?? EARLIEST[p.category] ?? 0, targets.get(p.id) === DINNER ? 19 * 60 + 30 : 0);
+    // The earliest sensible time for this stop (kept on the item, so later edits respect it too).
+    let earliest = Math.max(EARLIEST[timeKind(p)] ?? EARLIEST[p.category] ?? 0, targets.get(p.id) === DINNER ? 19 * 60 + 30 : 0);
     // The day's last beach waits for the softer afternoon light instead of the midday heat.
-    if (p.category === "beach" && !left.some((x) => x.category === "beach")) start = Math.max(start, Math.min(15 * 60, window.end - dur));
+    if (p.category === "beach" && !left.some((x) => x.category === "beach")) earliest = Math.max(earliest, Math.min(15 * 60, window.end - dur));
+    let start = Math.max(t + tr, earliest);
     // A long gap before a stop becomes visible free time.
     if (start - (t + tr) >= 60 && items.length) items.push({ id: `auto-free-${p.id}`, type: "custom", kind: "free", title: "Free time", start: t, dur: start - tr - t, travel: 0, auto: true });
     while (fixed.length && fixed[0].start < start + dur) { pushFixed(fixed.shift()); tr = tv(prev, p); start = Math.max(t + tr, start); }
-    items.push({ id: `p-${p.id}`, type: "place", placeId: p.id, start, dur, travel: tr, note: p.note || "", with: p.with || null });
+    items.push({ id: `p-${p.id}`, type: "place", placeId: p.id, start, dur, travel: tr, note: p.note || "", with: p.with || null, ...(earliest ? { earliest } : {}) });
     t = start + dur; prev = p;
   }
   while (fixed.length) pushFixed(fixed.shift());
@@ -251,7 +253,7 @@ export function recomputeTimes(items, { base, window, prefs, locOf, travel }) {
   return items.map((it) => {
     const loc = it.type === "place" ? locOf(it.placeId) : null;
     const tr = loc ? tv(prev, loc) : 0;
-    let start = it.locked ? it.start : t + tr;
+    let start = it.locked ? it.start : Math.max(t + tr, it.earliest || 0);
     if (!it.locked && it.type === "custom" && it.start != null && it.fixedTime) start = it.start;
     const out = { ...it, travel: tr, start };
     t = start + (it.dur || 0);
@@ -285,11 +287,11 @@ export function dayWarnings(items, window, { placeOf } = {}) {
 // ---- 3. whole plan ------------------------------------------------------------------------
 // places: [{id, name, category, lat, lon, yes, no}] already filtered to what should be planned.
 // keep: previous plan items that are locked or custom, by day index.
-export function planItinerary({ places, base, days, prefs, keep = {}, travel }) {
+export function planItinerary({ places, base, days, prefs, keep = {}, travel, windowsFor }) {
   prefs = cleanPrefs(prefs);
   const keptPlaceIds = new Set(Object.values(keep).flat().filter((i) => i.type === "place").map((i) => i.placeId));
   const free = places.filter((p) => !keptPlaceIds.has(p.id));
-  const { dayLists, unplaced, windows } = assignDays({ places: free, base, days, prefs });
+  const { dayLists, unplaced, windows } = assignDays({ places: free, base, days, prefs, windowsFor });
   const byId = new Map(places.map((p) => [p.id, p]));
   const out = dayLists.map((list, d) => {
     const kept = (keep[d] || []).map((k) => (k.type === "place" ? { ...k, ...(byId.get(k.placeId) ? { lat: byId.get(k.placeId).lat, lon: byId.get(k.placeId).lon } : {}) } : k));
@@ -332,4 +334,62 @@ export function itineraryText({ trip, plan, placeOf, dayLabel }) {
     }
   });
   return lines.join("\n");
+}
+
+// ---- different stays on different nights --------------------------------------------------------
+// prefs.stays = { dayIndex: {name, lat, lon} } (the stay you sleep at after that day). Days without
+// an entry use the main stay. A day starts where you slept the night before and ends at that night's stay.
+export function stayForNight(i, base, prefs) {
+  const s = prefs?.stays || {};
+  for (let k = i; k >= 0; k--) if (s[k]) return s[k];
+  return base || null;
+}
+export function dayEnds(i, base, prefs) {
+  const end = stayForNight(i, base, prefs);
+  const start = i === 0 ? end : stayForNight(i - 1, base, prefs);
+  return { start, end, moving: !!(start && end && (start.lat !== end.lat || start.lon !== end.lon)) };
+}
+const key = (b) => (b ? `${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}` : "none");
+
+// Plan with several stays: each place goes to the stretch of days around its nearest stay,
+// then each stretch is planned on its own (pins and themes still apply).
+export function planItineraryMulti({ places, base, days, prefs, keep = {}, travel }) {
+  prefs = cleanPrefs(prefs);
+  const ends = Array.from({ length: days }, (_, i) => dayEnds(i, base, prefs));
+  const groups = [];
+  for (let i = 0; i < days; i++) {
+    const b = ends[i].end;
+    const last = groups[groups.length - 1];
+    if (last && key(last.base) === key(b)) last.days.push(i); else groups.push({ base: b, days: [i] });
+  }
+  if (groups.length < 2) return planItinerary({ places, base: ends[0]?.end || base, days, prefs, keep, travel });
+  const groupOfDay = (d) => groups.findIndex((g) => g.days.includes(d));
+  const buckets = groups.map(() => []);
+  for (const p of places) {
+    const pinned = prefs.pins[p.id];
+    let g = Number.isInteger(pinned) && pinned < days ? groupOfDay(pinned) : -1;
+    if (g < 0) {
+      let bd = Infinity;
+      groups.forEach((gr, gi) => { if (!gr.base) return; const dist = haversineKm(gr.base, p); if (dist < bd) { bd = dist; g = gi; } });
+      if (g < 0) g = 0;
+    }
+    buckets[g].push(p);
+  }
+  const out = { days: Array(days), unplaced: [] };
+  groups.forEach((gr, gi) => {
+    const local = (d) => gr.days.indexOf(d);
+    const sub = {
+      ...prefs,
+      stays: {},
+      shortEnds: false,
+      pins: Object.fromEntries(Object.entries(prefs.pins).filter(([, d]) => gr.days.includes(d)).map(([id, d]) => [id, local(d)])),
+      themes: Object.fromEntries(Object.entries(prefs.themes).filter(([d]) => gr.days.includes(+d)).map(([d, t]) => [local(+d), t])),
+    };
+    const subKeep = Object.fromEntries(Object.entries(keep).filter(([d]) => gr.days.includes(+d)).map(([d, v]) => [local(+d), v]));
+    // Keep the real first/last-day hours for the whole trip.
+    const res = planItinerary({ places: buckets[gi], base: gr.base, days: gr.days.length, prefs: sub, keep: subKeep, travel, windowsFor: (j) => dayWindow(gr.days[j], days, prefs) });
+    res.days.forEach((d, j) => { out.days[gr.days[j]] = d; });
+    out.unplaced.push(...res.unplaced);
+  });
+  return out;
 }
