@@ -912,3 +912,13 @@ select.tool{-webkit-appearance:none;appearance:none;padding:0 22px 0 11px;backgr
   #tab-plan > .sec-head{grid-row:2;margin-top:18px}
   #tab-plan > #planGrid{grid-row:2/span 10;margin-top:72px}
 }
+/* one dropdown arrow for every select: drawn by us, with breathing room */
+select{-webkit-appearance:none;-moz-appearance:none;appearance:none;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5l4.5 4.5 4.5-4.5' fill='none' stroke='%235d6369' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
+  background-repeat:no-repeat!important;background-position:right 16px center!important;background-size:11px 8px!important;padding-right:42px!important;text-overflow:ellipsis}
+select:disabled{cursor:not-allowed}
+.stops select,.stops .move select,.unplaced select,.theme-row select,.pin-row select,.nights-list select,.sm-move select{background-position:right 13px center!important;padding-right:34px!important}
+select.tool{background-position:right 9px center!important;background-size:9px 6px!important;padding-right:24px!important}
+.amt-wrap.cur select{background-position:right 8px center!important;background-size:9px 6px!important;padding-right:22px!important}
+@media (max-width:480px){select.tool{background-position:right 7px center!important;padding-right:20px!important}}
+select::-ms-expand{display:none}
