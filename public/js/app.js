@@ -6,7 +6,7 @@ import {
 } from "./providers.js";
 import { planDays, orderDay, haversineKm, estimateDrive, matrixFromPoints, tally } from "./planner.js";
 import { sceneSvg } from "./art.js";
-import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv } from "./money.js";
+import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv, splitByWeights, splitByPercent, itemizedSplit, convertSplit, pairwiseDebts, spendingStats, upiLink, UPI_RE } from "./money.js";
 
 const APP = "Roamies";
 const L = window.L;
@@ -455,6 +455,11 @@ function renderPlacePage(id, refresh) {
       setTimeout(() => m.invalidateSize(), 50);
     }
   }
+  // A photo that fails to load is removed instead of showing a broken box.
+  $("pageBody").querySelectorAll(".photos img").forEach((img) => img.addEventListener("error", () => {
+    const a = img.closest("a"); const box = a?.parentElement; a?.remove();
+    if (box && !box.querySelector("a")) { box.nextElementSibling?.classList.contains("credit") && box.nextElementSibling.remove(); box.remove(); }
+  }, { once: true }));
   $("pYes").onclick = () => castVote(p.id, 1);
   $("pNo").onclick = () => castVote(p.id, -1);
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
@@ -691,48 +696,87 @@ const EXP_ICON = {
   payment: '<path d="M4 9h15l-3.5-3.5M20 15H5l3.5 3.5"/>',
 };
 const EXP_COLOR = { food: "#e8772e", stay: "#2b8a9a", travel: "#4a6fd1", fun: "#8e5bb5", shopping: "#c9574a", other: "#6c7177", payment: "#2f9e5b" };
+const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "THB", "IDR", "LKR", "NPR", "MYR", "VND", "JPY", "AUD", "CAD", "CHF"];
+const SPLIT_MODES = [["equal", "Equally"], ["exact", "Amounts"], ["percent", "%"], ["shares", "Shares"], ["items", "Items"]];
 const expIcon = (cat) => `<span class="exp-ic" style="--c:${EXP_COLOR[cat] || EXP_COLOR.other}"><svg viewBox="0 0 24 24">${EXP_ICON[cat] || EXP_ICON.other}</svg></span>`;
-const money = (c) => fmtMoney(c, S.data?.trip.currency || "INR");
+const money = (c, cur) => fmtMoney(c, cur || S.data?.trip.currency || "INR");
 const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const curSymbol = (cur) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).formatToParts(0).find((p) => p.type === "currency").value; } catch { return cur; } };
+const memberOf = (n) => S.data?.members?.find((m) => m.name === n);
 function moneyPeople() {
   const { members, expenses = [] } = S.data;
   const names = new Set(members.map((m) => m.name));
   for (const e of expenses) { names.add(e.paid_by); e.split.forEach((x) => names.add(x.name)); }
   return [...names];
 }
-const fmtDay = (iso) => {
+const fmtDay = (iso, opts = { weekday: "short", day: "numeric", month: "short" }) => {
   if (!iso) return "No date";
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, opts);
 };
+S.simplify = ls.get("gtp-simplify", true);
+
+// Bars: one hue on a neutral track, value and label in text colors (identity never by color).
+function barList(rows, max, { me } = {}) {
+  return `<ul class="bars">${rows.map(([label, v, sub], i) => `<li title="${esc(label)}: ${esc(money(v))}" style="--i:${i}">
+    <div class="bar-top"><span class="${label === me ? "me" : ""}">${esc(label)}${label === me ? " (you)" : ""}</span><b>${money(v)}</b></div>
+    <div class="track"><i style="width:${max ? Math.max(2, (v / max) * 100) : 0}%"></i></div>${sub ? `<small>${sub}</small>` : ""}</li>`).join("")}</ul>`;
+}
+function spendingHtml(expenses) {
+  const st = spendingStats(expenses);
+  if (!st.total) return "";
+  const cat = st.byCat.map(([k, v]) => [EXPENSE_CATS[k] || "Other", v]);
+  const per = st.byPerson.map(([n, v]) => [n, v, `paid ${money(st.paid.get(n) || 0)}`]);
+  const dayMax = Math.max(...st.byDay.map((d) => d[1]));
+  const days = `<div class="cols" role="list">${st.byDay.map(([d, v], i) => `<div class="col" role="listitem" title="${esc(fmtDay(d))}: ${esc(money(v))}" style="--i:${i}">
+      <span class="col-v">${money(v)}</span><div class="col-track"><i style="height:${Math.max(3, (v / dayMax) * 100)}%"></i></div><span class="col-l">${esc(fmtDay(d, { day: "numeric", month: "short" }))}</span></div>`).join("")}</div>`;
+  return `<div class="sec-head"><h2 class="h1">Spending</h2><span class="hint" style="margin:0">${money(st.total)} total</span></div>
+    <div class="spend-grid">
+      <section class="spend-card"><h3>By category</h3>${barList(cat, cat[0]?.[1])}</section>
+      <section class="spend-card"><h3>Each person's share</h3>${barList(per, per[0]?.[1], { me: S.me })}</section>
+      ${st.byDay.length > 1 ? `<section class="spend-card wide"><h3>By day</h3>${days}</section>` : ""}
+    </div>`;
+}
 
 function renderMoney() {
-  const { expenses = [] } = S.data;
+  const { expenses = [], trip } = S.data;
+  const cur = trip.currency || "INR";
   const bal = balances(expenses);
   const real = expenses.filter((e) => e.kind !== "payment");
   const total = real.reduce((a, e) => a + e.amount, 0);
   const mine = bal.get(S.me) || 0;
   const myCost = myShare(expenses, S.me);
+  const myUpi = memberOf(S.me)?.upi;
   $("moneySum").innerHTML = `
     <div class="sum-grid"><div><small>Trip total</small><b>${money(total)}</b></div><div><small>Your share</small><b>${money(myCost)}</b></div></div>
     <div class="my-bal ${mine > 0 ? "pos" : mine < 0 ? "neg" : "zero"}">${
       !expenses.length ? "Add what you spend and Roamies works out who owes whom."
-      : mine > 0 ? `You get back <b>${money(mine)}</b>` : mine < 0 ? `You owe <b>${money(-mine)}</b>` : "You're all settled up"}</div>`;
+      : mine > 0 ? `You get back <b>${money(mine)}</b>` : mine < 0 ? `You owe <b>${money(-mine)}</b>` : "You're all settled up"}</div>
+    ${mine > 0 && cur === "INR" && !myUpi ? `<button class="link upi-nudge" id="upiNudge">Add your UPI ID so friends can pay you in one tap <span>›</span></button>` : ""}`;
+  $("upiNudge")?.addEventListener("click", () => { setTab("settings"); setTimeout(() => $("upiInput")?.focus(), 300); });
 
-  const pays = settleUp(bal);
+  const pays = S.simplify ? settleUp(bal) : pairwiseDebts(expenses);
   const people = moneyPeople();
   $("settleBox").innerHTML = !expenses.length ? "" : `
-    <div class="sec-head"><h2 class="h1">Settle up</h2></div>
-    ${pays.length ? `<ul class="settle">${pays.map((p, i) => `<li style="--i:${i}">
+    <div class="sec-head"><h2 class="h1">Settle up</h2>
+      <label class="switch sm" title="Simplify debts: fewest payments for the whole group"><input type="checkbox" id="simplifyToggle" ${S.simplify ? "checked" : ""}><span></span>Simplify</label></div>
+    <p class="hint">${S.simplify ? "Fewest payments that settle everyone, worked out from every expense." : "Who owes whom directly, pair by pair."}</p>
+    ${pays.length ? `<ul class="settle">${pays.map((p, i) => {
+        const payee = memberOf(p.to);
+        const upi = p.from === S.me && cur === "INR" ? upiLink({ upi: payee?.upi, name: p.to, amount: p.amount, note: `${trip.name} on Roamies` }) : null;
+        return `<li class="${upi ? "has-upi" : ""}" style="--i:${i}">
         <div class="duo-av">${avatar(p.from, "sm")}<svg viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></svg>${avatar(p.to, "sm")}</div>
         <div class="grow"><b>${esc(p.from === S.me ? "You" : p.from)} pay${p.from === S.me ? "" : "s"} ${esc(p.to === S.me ? "you" : p.to)}</b><span>${money(p.amount)}</span></div>
-        <button class="btn ghost" data-settle="${i}">Record</button></li>`).join("")}</ul>`
+        <div class="settle-acts">${upi ? `<a class="btn orange upi-btn" href="${esc(upi)}">Pay with UPI</a>` : ""}<button class="btn ghost" data-settle="${i}">${upi ? "Mark paid" : "Record"}</button></div></li>`; }).join("")}</ul>
+        ${pays.some((p) => p.from === S.me && cur === "INR" && memberOf(p.to)?.upi) ? `<p class="hint small">After paying in your UPI app, tap Mark paid. Roamies can't see bank transfers.</p>` : ""}`
       : `<div class="empty-state slim"><b>Everyone's settled up</b>No one owes anything.</div>`}
     <div class="sec-head"><h2 class="h1">Balances</h2></div>
     <ul class="bals">${people.map((n) => { const v = bal.get(n) || 0; return `<li>${avatar(n, "sm")}<b class="grow">${esc(n)}${n === S.me ? " (you)" : ""}</b>
       <span class="${v > 0 ? "pos" : v < 0 ? "neg" : "zero"}">${v > 0 ? `gets back ${money(v)}` : v < 0 ? `owes ${money(-v)}` : "settled"}</span></li>`; }).join("")}</ul>`;
   $("settleBox").querySelectorAll("[data-settle]").forEach((b) => (b.onclick = () => recordPayment(pays[+b.dataset.settle])));
+  $("simplifyToggle")?.addEventListener("change", (ev) => { S.simplify = ev.target.checked; ls.set("gtp-simplify", S.simplify); renderMoney(); });
 
+  $("spendBox").innerHTML = spendingHtml(expenses);
   $("expCount").textContent = expenses.length ? `${real.length} expense${real.length === 1 ? "" : "s"}` : "";
   if (!expenses.length) {
     $("expList").innerHTML = `<div class="empty-state"><b>No expenses yet</b>Tap Add an expense for the villa, the scooters, dinner, anything the group shares.</div>`;
@@ -747,9 +791,11 @@ function renderMoney() {
     if (e.kind === "payment") rel = `<span class="zero">payment</span>`;
     else if (e.paid_by === S.me) rel = e.amount - share > 0 ? `<span class="pos">you lent ${money(e.amount - share)}</span>` : `<span class="zero">just you</span>`;
     else rel = share ? `<span class="neg">you owe ${money(share)}</span>` : `<span class="zero">not involved</span>`;
-    const who = e.kind === "payment" ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}` : `${esc(e.paid_by === S.me ? "You" : e.paid_by)} paid ${money(e.amount)}`;
+    const paidTxt = e.orig_currency ? money(e.orig_amount, e.orig_currency) : money(e.amount);
+    const who = e.kind === "payment" ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}` : `${esc(e.paid_by === S.me ? "You" : e.paid_by)} paid ${paidTxt}`;
+    const tags = `${e.has_receipt ? `<i class="tag" title="Has a receipt">receipt</i>` : ""}${e.split_mode === "items" ? `<i class="tag">itemized</i>` : ""}`;
     return `<button class="exp-row" data-exp="${esc(e.id)}" style="--i:${Math.min(i++, 12)}">${expIcon(e.kind === "payment" ? "payment" : e.category)}
-      <div class="grow"><b>${esc(e.kind === "payment" ? "Payment" : e.description)}</b><span>${who}</span></div>
+      <div class="grow"><b>${esc(e.kind === "payment" ? "Payment" : e.description)}</b><span>${who}${tags}</span></div>
       <div class="exp-amt"><b>${money(e.amount)}</b>${rel}</div></button>`;
   }).join("")).join("");
   $("expList").querySelectorAll("[data-exp]").forEach((b) => (b.onclick = () => expenseDetail(b.dataset.exp)));
@@ -765,18 +811,36 @@ async function recordPayment(p) {
   });
 }
 
+function splitSummary(e) {
+  const w = e.meta?.weights || {};
+  if (e.split_mode === "percent") return "Split by percentage";
+  if (e.split_mode === "shares") return `Split by shares (${Object.entries(w).filter(([, v]) => v > 0).map(([n, v]) => `${n} ${v}`).join(", ")})`;
+  if (e.split_mode === "exact") return "Split by exact amounts";
+  if (e.split_mode === "items") return "Itemized bill";
+  return `Split equally between ${e.split.length} ${e.split.length === 1 ? "person" : "people"}`;
+}
 function expenseDetail(id) {
   const e = S.data.expenses.find((x) => x.id === id);
   if (!e) return;
   const isPay = e.kind === "payment";
+  const canEdit = isOrg() || e.created_by === S.me;
+  const rUrl = S.store.receiptUrl(S.tripId, e);
+  const ocur = e.orig_currency || S.data.trip.currency;
+  const items = e.split_mode === "items" && e.meta?.items?.length ? `<h3 class="list-title">Items</h3><ul class="items-view">${e.meta.items.map((it) =>
+      `<li><b>${esc(it.name || "Item")}</b><span>${esc(it.people.join(", "))}</span><em>${money(it.amount, ocur)}</em></li>`).join("")}
+      ${e.meta.extra ? `<li class="extra"><b>Tax, service & tip</b><span>shared by what each person had</span><em>${money(e.meta.extra, ocur)}</em></li>` : ""}</ul>` : "";
   dialog(`<div class="exp-head">${expIcon(isPay ? "payment" : e.category)}<div><h2 class="h1 dlg-title">${esc(isPay ? "Payment" : e.description)}</h2>
       <p class="hint" style="margin:0">${esc(fmtDay(e.spent_on))}${!isPay ? ` · ${esc(EXPENSE_CATS[e.category] || "Other")}` : ""}${e.created_by ? ` · added by ${esc(e.created_by)}` : ""}</p></div></div>
     <p class="exp-big">${money(e.amount)}</p>
-    <p class="dlg-text">${isPay ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}.` : `Paid by <b>${esc(e.paid_by)}</b>, split between ${e.split.length} ${e.split.length === 1 ? "person" : "people"}:`}</p>
+    ${e.orig_currency ? `<p class="fx-line">Paid ${money(e.orig_amount, e.orig_currency)} at 1 ${esc(e.orig_currency)} = ${esc(String(+Number(e.fx_rate).toFixed(4)))} ${esc(S.data.trip.currency)}</p>` : ""}
+    <p class="dlg-text">${isPay ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}.` : `Paid by <b>${esc(e.paid_by)}</b>. ${esc(splitSummary(e))}:`}</p>
     ${isPay ? "" : `<ul class="bals">${e.split.map((x) => `<li>${avatar(x.name, "sm")}<b class="grow">${esc(x.name)}</b><span>${money(x.share)}</span></li>`).join("")}</ul>`}
-    ${isOrg() || e.created_by === S.me ? `<div class="danger-row" style="margin-top:16px">${isPay ? "" : `<button class="btn ghost" id="eEdit">Edit</button>`}<button class="btn danger" id="eDel">Delete</button></div>`
+    ${items}
+    ${rUrl ? `<h3 class="list-title">Receipt</h3><button class="receipt-thumb" id="eRcpt"><img src="${esc(rUrl)}" alt="Receipt for ${esc(e.description)}"></button>` : ""}
+    ${canEdit ? `<div class="danger-row" style="margin-top:16px">${isPay ? "" : `<button class="btn ghost" id="eEdit">Edit</button>`}<button class="btn danger" id="eDel">Delete</button></div>`
       : `<p class="hint" style="margin-top:14px">Only ${esc(e.created_by || "the person who added it")} or ${esc(orgName())} can change this.</p>`}`,
     (close) => {
+      $("eRcpt")?.addEventListener("click", () => { close(); dialog(`<img class="receipt-full" src="${esc(rUrl)}" alt="Receipt"><button class="btn ghost big" id="rBack" style="margin-top:12px">Back</button>`, (c2) => { $("rBack").onclick = () => { c2(); expenseDetail(id); }; }); });
       $("eEdit")?.addEventListener("click", () => { close(); expenseForm(e); });
       if ($("eDel")) $("eDel").onclick = async () => {
         close();
@@ -786,64 +850,201 @@ function expenseDetail(id) {
     });
 }
 
-function expenseForm(existing) {
-  const cur = S.data.trip.currency || "INR";
-  let people = moneyPeople();
-  const st = {
-    mode: "equal",
-    cat: existing?.category || "food",
-    picked: new Set(existing ? existing.split.map((x) => x.name) : S.data.members.map((m) => m.name)),
-    exact: new Map(existing ? existing.split.map((x) => [x.name, (x.share / 100).toString()]) : []),
-  };
-  if (existing) {
-    const eq = splitEqual(existing.amount, existing.split.map((x) => x.name));
-    const same = eq.every((x, k) => x.share === existing.split[k].share);
-    if (!same) st.mode = "exact";
+// Shrink a photo in the browser before upload: max 1600px, JPEG, under ~600 KB.
+async function compressImage(file) {
+  if (!/^image\//.test(file.type)) throw new Error("Pick a photo of the receipt.");
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch { throw new Error("This photo format isn't supported here. Try a JPG or PNG."); }
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  for (let q = 0.75; q >= 0.35; q -= 0.1) {
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", q));
+    if (blob && blob.size <= 600_000) return blob;
   }
-  const sym = (() => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).formatToParts(0).find((p) => p.type === "currency").value; } catch { return cur; } })();
-  dialog(`<h2 class="h1 dlg-title">${existing ? "Edit expense" : "Add an expense"}</h2>
+  throw new Error("That photo is too big even after shrinking.");
+}
+
+function expenseForm(existing) {
+  const tripCur = S.data.trip.currency || "INR";
+  let people = moneyPeople();
+  const ex = existing;
+  const oc = ex?.orig_currency || tripCur;
+  // Amounts in the form are in the currency the bill was paid in.
+  const toUnits = (c) => (c / 100).toString();
+  const st = {
+    mode: ex?.split_mode || "equal",
+    cat: ex?.category || "food",
+    cur: oc,
+    rate: ex?.fx_rate ? String(ex.fx_rate) : "",
+    rateNote: "",
+    picked: new Set(ex ? ex.split.map((x) => x.name) : S.data.members.map((m) => m.name)),
+    vals: { exact: new Map(), percent: new Map(), shares: new Map() }, // each split mode keeps its own numbers
+    items: ex?.meta?.items?.length ? ex.meta.items.map((it) => ({ name: it.name, amount: toUnits(it.amount), people: new Set(it.people) })) : [{ name: "", amount: "", people: new Set() }],
+    extra: ex?.meta?.extra ? toUnits(ex.meta.extra) : "",
+    receipt: null, dropReceipt: false,
+  };
+  const V = () => st.vals[st.mode] || st.vals.exact;
+  if (ex && st.vals[st.mode]) {
+    if (ex.meta?.weights) for (const [n, v] of Object.entries(ex.meta.weights)) st.vals[st.mode].set(n, String(v));
+    else if (st.mode === "exact") for (const x of ex.split) st.vals.exact.set(x.name, toUnits(ex.fx_rate ? Math.round(x.share / ex.fx_rate) : x.share));
+  }
+  const rUrl = ex ? S.store.receiptUrl(S.tripId, ex) : null;
+  const curOpts = (sel) => CURRENCIES.map((c) => `<option ${c === sel ? "selected" : ""}>${c}</option>`).join("");
+
+  dialog(`<h2 class="h1 dlg-title">${ex ? "Edit expense" : "Add an expense"}</h2>
     <form id="expForm" class="exp-form" autocomplete="off" novalidate>
-      <label>What was it for? <input id="fDesc" maxlength="120" placeholder="Dinner at the shack" value="${esc(existing?.description || "")}"></label>
+      <label>What was it for? <input id="fDesc" maxlength="120" placeholder="Dinner at the shack" value="${esc(ex?.description || "")}"></label>
       <div class="row2">
-        <label>Amount <div class="amt-wrap"><span>${esc(sym)}</span><input id="fAmt" inputmode="decimal" placeholder="0" value="${existing ? (existing.amount / 100).toString() : ""}"></div></label>
-        <label>Date <input id="fDate" type="date" value="${esc(existing?.spent_on || todayISO())}"></label>
+        <label>Amount <div class="amt-wrap cur"><select id="fCur" aria-label="Currency">${curOpts(st.cur)}</select><input id="fAmt" inputmode="decimal" placeholder="0" value="${ex ? toUnits(ex.orig_amount || ex.amount) : ""}"></div></label>
+        <label>Date <input id="fDate" type="date" value="${esc(ex?.spent_on || todayISO())}"></label>
       </div>
-      <label>Paid by <select id="fPaid">${people.map((n) => `<option ${n === (existing?.paid_by || S.me) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <div class="fx-box" id="fxBox" hidden>
+        <label>Exchange rate <div class="fx-row"><span id="fxFrom"></span><input id="fRate" inputmode="decimal" placeholder="rate"><span>${esc(tripCur)}</span><button type="button" class="btn ghost" id="fxGet">Get rate</button></div></label>
+        <p class="hint" id="fxNote" style="margin:0"></p>
+      </div>
+      <label>Paid by <select id="fPaid">${people.map((n) => `<option ${n === (ex?.paid_by || S.me) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       <div class="fl">Category</div>
       <div class="chips cat-chips" id="fCats">${Object.entries(EXPENSE_CATS).map(([k, v]) => `<button type="button" class="chip ${k === st.cat ? "on" : ""}" data-c="${k}">${v}</button>`).join("")}</div>
-      <div class="fl split-head"><span>Split</span>
-        <div class="seg" id="fMode"><button type="button" data-m="equal">Equally</button><button type="button" data-m="exact">Exact amounts</button></div></div>
+      <div class="fl">Split</div>
+      <div class="seg wide" id="fMode">${SPLIT_MODES.map(([k, v]) => `<button type="button" data-m="${k}">${v}</button>`).join("")}</div>
+      <p class="hint mode-hint" id="fModeHint"></p>
       <ul class="split-list" id="fSplit"></ul>
+      <div id="fItems" class="items" hidden></div>
       <div class="add-person"><input id="fNew" maxlength="40" placeholder="Add someone not on Roamies"><button type="button" class="btn ghost" id="fNewBtn">Add</button></div>
       <p class="split-note" id="fNote"></p>
+      <div class="fl">Receipt <span class="opt-l">optional</span></div>
+      <div class="receipt-pick">
+        <div id="fRcptPrev" class="rcpt-prev">${rUrl ? `<img src="${esc(rUrl)}" alt="Current receipt">` : ""}</div>
+        <label class="btn ghost file-btn"><input type="file" id="fRcpt" accept="image/*">${rUrl ? "Replace photo" : "Add a photo"}</label>
+        ${rUrl ? `<button type="button" class="btn ghost" id="fRcptDel">Remove</button>` : ""}
+      </div>
       <p class="msg" id="fErr" hidden></p>
-      <button class="btn orange big" type="submit">${existing ? "Save changes" : "Add expense"}</button>
+      <button class="btn orange big" type="submit">${ex ? "Save changes" : "Add expense"}</button>
     </form>`, (close) => {
     $("dialog").onclick = null; // don't lose a half-filled form on a stray tap
     const amt = () => toCents($("fAmt").value) || 0;
-    const draw = () => {
-      $("fMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === st.mode));
+    const sym = () => curSymbol(st.cur);
+    const num = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) && n > 0 ? n : 0; };
+    const foreign = () => st.cur !== tripCur;
+
+    // The split in the bill's own currency, or an error message.
+    const compute = () => {
       const total = amt();
+      if (st.mode === "items") {
+        const items = st.items.map((it) => ({ name: it.name.trim(), amount: toCents(it.amount) || 0, people: people.filter((n) => it.people.has(n)) }));
+        const used = items.filter((it) => it.amount > 0);
+        if (!used.length) return { err: "Add at least one item with a price." };
+        if (used.some((it) => !it.people.length)) return { err: "Pick who had each item." };
+        const extra = toCents(st.extra) || 0;
+        const r = itemizedSplit(used, extra);
+        return { total: r.total, split: r.split, meta: { items: used, extra } };
+      }
+      if (!total) return { err: "Enter an amount above zero." };
       if (st.mode === "equal") {
         const names = people.filter((n) => st.picked.has(n));
-        const shares = new Map(splitEqual(total, names).map((x) => [x.name, x.share]));
-        $("fSplit").innerHTML = people.map((n) => `<li><label class="pick"><input type="checkbox" data-p="${esc(n)}" ${st.picked.has(n) ? "checked" : ""}><span class="box"></span>${avatar(n, "sm")}<b>${esc(n)}</b></label><span class="sh">${st.picked.has(n) && total ? money(shares.get(n)) : ""}</span></li>`).join("");
-        $("fNote").textContent = names.length ? (total ? `${money(total)} split between ${names.length}` : "") : "Pick at least one person.";
-      } else {
-        $("fSplit").innerHTML = people.map((n) => `<li><span class="pick">${avatar(n, "sm")}<b>${esc(n)}</b></span><div class="amt-wrap sm"><span>${esc(sym)}</span><input inputmode="decimal" data-x="${esc(n)}" placeholder="0" value="${esc(st.exact.get(n) || "")}"></div></li>`).join("");
-        noteExact();
+        return names.length ? { total, split: splitEqual(total, names) } : { err: "Pick who it's split between." };
       }
-      $("fSplit").querySelectorAll("[data-p]").forEach((c) => (c.onchange = () => { c.checked ? st.picked.add(c.dataset.p) : st.picked.delete(c.dataset.p); draw(); }));
-      $("fSplit").querySelectorAll("[data-x]").forEach((inp) => (inp.oninput = () => { st.exact.set(inp.dataset.x, inp.value); noteExact(); }));
+      const entries = people.map((n) => ({ name: n, w: num(V().get(n)) }));
+      if (st.mode === "exact") {
+        const split = people.map((n) => ({ name: n, share: toCents(V().get(n)) || 0 })).filter((x) => x.share > 0);
+        const sum = split.reduce((a, x) => a + x.share, 0);
+        if (!split.length) return { err: "Enter how much each person owes." };
+        if (sum !== total) return { err: sum < total ? `${money(total - sum, st.cur)} left to assign` : `${money(sum - total, st.cur)} too much`, soft: true };
+        return { total, split, meta: { weights: Object.fromEntries(split.map((x) => [x.name, x.share / 100])) } };
+      }
+      if (st.mode === "percent") {
+        const p = entries.reduce((a, e) => a + e.w, 0);
+        const split = splitByPercent(total, entries);
+        if (!split) return { err: `Percentages add up to ${+p.toFixed(2)}%, not 100%`, soft: true };
+        return { total, split, meta: { weights: Object.fromEntries(entries.filter((e) => e.w > 0).map((e) => [e.name, e.w])) } };
+      }
+      const split = splitByWeights(total, entries);
+      if (!split.length) return { err: "Give at least one person a share." };
+      return { total, split, meta: { weights: Object.fromEntries(entries.filter((e) => e.w > 0).map((e) => [e.name, e.w])) } };
     };
-    const exactSum = () => [...st.exact.values()].reduce((a, v) => a + (toCents(v) || 0), 0);
-    const noteExact = () => {
-      const left = amt() - exactSum();
+
+    const drawFx = () => {
+      $("fxBox").hidden = !foreign();
+      $("fxFrom").textContent = `1 ${st.cur} =`;
+      if ($("fRate").value !== st.rate) $("fRate").value = st.rate;
+      $("fxNote").textContent = st.rateNote;
+    };
+    const getRate = async () => {
+      if (!foreign()) return;
+      st.rateNote = "Looking up the rate…"; drawFx();
+      try {
+        const r = await S.store.fx(st.cur, tripCur, $("fDate").value);
+        st.rate = String(+Number(r.rate).toFixed(6));
+        st.rateNote = `${r.source}${r.date && r.date !== "latest" ? `, ${fmtDay(r.date)}` : ", today"}. You can change it, for example to what your card charged.`;
+      } catch (e) { st.rateNote = e.message || "Couldn't get a rate. Type it yourself."; }
+      drawFx(); note();
+    };
+
+    const note = () => {
+      const r = compute();
       const n = $("fNote");
-      n.textContent = !amt() ? "Enter the total first." : left === 0 ? "Adds up to the total." : left > 0 ? `${money(left)} left to assign` : `${money(-left)} too much`;
-      n.className = "split-note " + (amt() && left === 0 ? "ok" : amt() ? "warn" : "");
+      let txt = "", cls = "split-note";
+      if (r.err) { txt = (amt() || st.mode === "items") ? r.err : ""; cls += r.soft || amt() ? " warn" : ""; }
+      else {
+        txt = `${money(r.total, st.cur)} split between ${r.split.length}`;
+        if (foreign() && num(st.rate)) txt += ` · ${money(Math.round(r.total * num(st.rate)), tripCur)}`;
+        cls += " ok";
+      }
+      n.textContent = txt; n.className = cls;
+      if (st.mode === "items" && !r.err) $("fAmt").value = toUnits(r.total);
+      // live per-person amounts
+      const shares = new Map((r.split || []).map((x) => [x.name, x.share]));
+      document.querySelectorAll("#fSplit [data-sh]").forEach((el) => { const v = shares.get(el.dataset.sh); el.textContent = v ? money(v, st.cur) : ""; });
     };
-    $("fAmt").oninput = () => (st.mode === "equal" ? draw() : noteExact());
+
+    const MODE_HINT = { equal: "Everyone ticked pays the same.", exact: "Type what each person owes.", percent: "Give each person a percentage. They must add up to 100%.",
+      shares: "Give shares, like 2 for a couple and 1 for everyone else.", items: "List what was ordered and tick who had each item. Tax and tip are shared by what each person had." };
+    const draw = () => {
+      $("fMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === st.mode));
+      $("fModeHint").textContent = MODE_HINT[st.mode];
+      $("fAmt").readOnly = st.mode === "items";
+      $("fAmt").classList.toggle("auto", st.mode === "items");
+      $("fItems").hidden = st.mode !== "items";
+      $("fSplit").hidden = st.mode === "items";
+      if (st.mode === "equal") {
+        $("fSplit").innerHTML = people.map((n) => `<li><label class="pick"><input type="checkbox" data-p="${esc(n)}" ${st.picked.has(n) ? "checked" : ""}><span class="box"></span>${avatar(n, "sm")}<b>${esc(n)}</b></label><span class="sh" data-sh="${esc(n)}"></span></li>`).join("");
+      } else if (st.mode !== "items") {
+        const pre = st.mode === "exact" ? `<span>${esc(sym())}</span>` : "";
+        const post = st.mode === "percent" ? `<span class="post">%</span>` : st.mode === "shares" ? `<span class="post">×</span>` : "";
+        $("fSplit").innerHTML = people.map((n) => `<li><span class="pick">${avatar(n, "sm")}<b>${esc(n)}</b></span>
+          <div class="val-col">${st.mode !== "exact" ? `<span class="sh" data-sh="${esc(n)}"></span>` : ""}<div class="amt-wrap sm ${st.mode !== "exact" ? "nopre" : ""}">${pre}<input inputmode="decimal" data-x="${esc(n)}" placeholder="0" value="${esc(V().get(n) || "")}">${post}</div></div></li>`).join("");
+      } else drawItems();
+      $("fSplit").querySelectorAll("[data-p]").forEach((c) => (c.onchange = () => { c.checked ? st.picked.add(c.dataset.p) : st.picked.delete(c.dataset.p); note(); }));
+      $("fSplit").querySelectorAll("[data-x]").forEach((inp) => (inp.oninput = () => { V().set(inp.dataset.x, inp.value); note(); }));
+      drawFx(); note();
+    };
+    const drawItems = () => {
+      $("fItems").innerHTML = st.items.map((it, k) => `<div class="item" data-k="${k}">
+          <div class="item-top"><input class="it-name" placeholder="Item ${k + 1}, e.g. Prawn curry" maxlength="60" value="${esc(it.name)}">
+            <div class="amt-wrap sm"><span>${esc(sym())}</span><input class="it-amt" inputmode="decimal" placeholder="0" value="${esc(it.amount)}"></div>
+            <button type="button" class="round sm-round it-del" aria-label="Remove item"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+          <div class="it-people">${people.map((n) => `<button type="button" class="chip xs ${it.people.has(n) ? "on" : ""}" data-n="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+        </div>`).join("") + `<button type="button" class="btn ghost" id="itAdd">+ Add item</button>
+        <label class="extra-l">Tax, service & tip <div class="amt-wrap sm"><span>${esc(sym())}</span><input id="itExtra" inputmode="decimal" placeholder="0" value="${esc(st.extra)}"></div></label>`;
+      $("fItems").querySelectorAll(".item").forEach((row) => {
+        const it = st.items[+row.dataset.k];
+        row.querySelector(".it-name").oninput = (ev) => { it.name = ev.target.value; };
+        row.querySelector(".it-amt").oninput = (ev) => { it.amount = ev.target.value; note(); };
+        row.querySelector(".it-del").onclick = () => { st.items.splice(+row.dataset.k, 1); if (!st.items.length) st.items.push({ name: "", amount: "", people: new Set() }); drawItems(); note(); };
+        row.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => { it.people.has(b.dataset.n) ? it.people.delete(b.dataset.n) : it.people.add(b.dataset.n); b.classList.toggle("on"); note(); }));
+      });
+      $("itAdd").onclick = () => { st.items.push({ name: "", amount: "", people: new Set() }); drawItems(); $("fItems").querySelector(".item:last-of-type .it-name")?.focus(); };
+      $("itExtra").oninput = (ev) => { st.extra = ev.target.value; note(); };
+    };
+
+    $("fAmt").oninput = note;
+    $("fCur").onchange = (ev) => { st.cur = ev.target.value; st.rate = ""; st.rateNote = ""; draw(); getRate(); };
+    $("fDate").onchange = () => { if (foreign()) getRate(); };
+    $("fRate").oninput = (ev) => { st.rate = ev.target.value; st.rateNote = "Your own rate."; note(); };
+    $("fxGet").onclick = getRate;
     $("fCats").onclick = (ev) => { const b = ev.target.closest("[data-c]"); if (!b) return; st.cat = b.dataset.c; $("fCats").querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === b)); };
     $("fMode").onclick = (ev) => { const b = ev.target.closest("[data-m]"); if (b) { st.mode = b.dataset.m; draw(); } };
     const addPerson = () => {
@@ -854,34 +1055,46 @@ function expenseForm(existing) {
     };
     $("fNewBtn").onclick = addPerson;
     $("fNew").onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addPerson(); } };
+    $("fRcpt").onchange = async (ev) => {
+      const f = ev.target.files?.[0]; if (!f) return;
+      try {
+        st.receipt = await compressImage(f); st.dropReceipt = false;
+        $("fRcptPrev").innerHTML = `<img src="${URL.createObjectURL(st.receipt)}" alt="New receipt"><small>${Math.round(st.receipt.size / 1024)} KB</small>`;
+      } catch (e) { $("fErr").textContent = e.message; $("fErr").hidden = false; }
+    };
+    $("fRcptDel")?.addEventListener("click", () => { st.dropReceipt = true; st.receipt = null; $("fRcptPrev").innerHTML = `<small>Receipt will be removed</small>`; });
     draw();
-    setTimeout(() => (existing ? null : $("fDesc").focus()), 60);
+    if (foreign() && !st.rate) getRate();
+    setTimeout(() => (ex ? null : $("fDesc").focus()), 60);
 
     $("expForm").onsubmit = (ev) => {
       ev.preventDefault();
       const err = (m) => { $("fErr").textContent = m; $("fErr").hidden = false; };
+      $("fErr").hidden = true;
       const description = $("fDesc").value.trim();
-      const total = amt();
       if (!description) return err("Add what it was for.");
-      if (!total) return err("Enter an amount above zero.");
-      let split;
-      if (st.mode === "equal") {
-        const names = people.filter((n) => st.picked.has(n));
-        if (!names.length) return err("Pick who it's split between.");
-        split = splitEqual(total, names);
-      } else {
-        split = people.map((n) => ({ name: n, share: toCents(st.exact.get(n)) || 0 })).filter((x) => x.share > 0);
-        const sum = split.reduce((a, x) => a + x.share, 0);
-        if (!split.length) return err("Enter how much each person owes.");
-        if (sum !== total) return err(`The amounts add up to ${money(sum)}, not ${money(total)}.`);
+      const r = compute();
+      if (r.err) return err(r.err);
+      let body = { kind: "expense", description, amount: r.total, paidBy: $("fPaid").value, split: r.split, category: st.cat, spentOn: $("fDate").value || null,
+        splitMode: st.mode, meta: r.meta || null, by: S.me };
+      if (foreign()) {
+        const rate = num(st.rate);
+        if (!rate) return err(`Enter the exchange rate from ${st.cur} to ${tripCur}.`);
+        const conv = convertSplit(r.split, rate);
+        body = { ...body, amount: conv.total, split: conv.split, origAmount: r.total, origCurrency: st.cur, fxRate: rate };
       }
-      const body = { kind: "expense", description, amount: total, paidBy: $("fPaid").value, split, category: st.cat, spentOn: $("fDate").value || null, by: S.me };
       busy(ev.submitter, async () => {
-        if (existing) await S.store.updateExpense(S.tripId, existing.id, body);
-        else await S.store.addExpense(S.tripId, body);
+        let id = ex?.id;
+        if (ex) await S.store.updateExpense(S.tripId, ex.id, body);
+        else id = (await S.store.addExpense(S.tripId, body)).id;
+        let rcptMsg = "";
+        try {
+          if (st.receipt) await S.store.uploadReceipt(S.tripId, id, st.receipt);
+          else if (st.dropReceipt) await S.store.deleteReceipt(S.tripId, id);
+        } catch (e) { rcptMsg = ` The receipt didn't save: ${e.message}`; }
         close();
         await reload();
-        toast(existing ? "Expense updated" : `Added ${description}`);
+        toast((ex ? "Expense updated." : `Added ${description}.`) + rcptMsg, rcptMsg ? 5000 : 2600);
       });
     };
   });
@@ -928,6 +1141,10 @@ function renderSettings() {
     : "Leaving removes you and your votes from this trip. Only the person who made it can delete it.";
   if (document.activeElement?.closest?.("#settingsForm")) return;
   $("sCurrency").value = trip.currency || "INR";
+  const hasExp = (S.data.expenses || []).length > 0;
+  if (hasExp) $("sCurrency").disabled = true;
+  $("curNote").hidden = !hasExp;
+  if (document.activeElement !== $("upiInput")) $("upiInput").value = memberOf(S.me)?.upi || "";
   $("sName").value = trip.name; $("sDays").value = trip.days; $("sPeople").value = trip.groupSize || ""; $("sStart").value = trip.startDate || "";
 }
 async function share() {
@@ -1123,6 +1340,12 @@ function wireTrip() {
     if (await leaveTripFlow(t.id, t.name, S.me)) location.hash = "";
   };
   $("addExpense").onclick = () => expenseForm(null);
+  $("upiForm").onsubmit = (ev) => {
+    ev.preventDefault();
+    const v = $("upiInput").value.trim();
+    if (v && !UPI_RE.test(v)) return toast("That doesn't look like a UPI ID (like name@okaxis).");
+    busy(ev.submitter, async () => { await S.store.setMyUpi(S.tripId, v, S.me); await reload(); toast(v ? "UPI ID saved. Friends can now pay you in one tap." : "UPI ID removed."); });
+  };
   $("exportCsv").onclick = exportCsv;
   $("renameMe").onclick = async () => {
     const n = await askName([]);

@@ -10,7 +10,13 @@ Plan a trip with friends, for any destination: everyone adds places, the group v
 - "Ideas nearby" lists well-known spots in the destination or around a place, one tap to add.
 - Everyone votes Yes or No. A place is **In** when more people say yes than no.
 - "Make the plan" splits the places that are in across the days by area and orders each day for the shortest drive from your stay and back. Each day has an "Open in Google Maps" button for turn-by-turn directions. Anyone can move a stop to another day.
-- **Money:** split trip costs like Splitwise. Add an expense, say who paid, split it equally or by exact amounts (people not on the app can be included). Roamies shows each person's balance and the fewest payments to settle up, which you record with one tap. Download everything as a CSV.
+- **Money:** split trip costs like Splitwise.
+  - Split equally, by exact amounts, by percentages, by shares (2 for a couple, 1 for others), or **itemized**: list a bill's items, tick who had each, and tax/tip is shared by what each person ordered. People not on the app can be included.
+  - **Simplify debts** (on by default): the fewest payments that settle the whole group. Turn it off to see who owes whom directly.
+  - **Any currency per expense**, converted to the trip currency at that day's ECB rate (Frankfurter), with a fallback source; you can type your own rate.
+  - **Receipt photos**, shrunk in the browser (~300 KB) and stored in D1, visible only to trip members.
+  - **Pay with UPI**: members add their UPI ID; people who owe them get a button that opens GPay/PhonePe/Paytm with the amount filled in, then tap Mark paid.
+  - **Spending charts** by category, by person and by day, and CSV export with original currencies.
 - **Organizer:** whoever creates a trip is its organizer. Only they can make or change the plan, set the stay, change trip settings (name, days, dates, currency) and delete the trip. Everyone can add places, vote, add expenses and record payments. People can remove places and expenses they added themselves; the organizer can remove anything. These rules are checked on the server.
 - Changes show up on everyone's phone within about 5 seconds.
 

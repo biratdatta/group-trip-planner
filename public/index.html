@@ -160,6 +160,7 @@
       <div id="settleBox"></div>
     </div>
     <div class="money-main">
+      <div id="spendBox"></div>
       <div class="sec-head"><h2 class="h1">Expenses</h2><span class="hint" id="expCount" style="margin:0"></span></div>
       <div id="expList" class="exp-list"></div>
     </div>
@@ -198,6 +199,7 @@
             <option value="JPY">¥ Japanese yen (JPY)</option><option value="AUD">A$ Australian dollar (AUD)</option><option value="CAD">C$ Canadian dollar (CAD)</option>
             <option value="CHF">CHF Swiss franc</option>
           </select>
+          <small class="hint" id="curNote" hidden style="display:block;margin:6px 2px 0">Locked once there are expenses. Each expense can still be paid in its own currency and is converted.</small>
         </label>
         <button class="btn orange" type="submit">Save changes</button>
       </form>
@@ -206,6 +208,11 @@
       <div><small class="hint">You're voting as</small><b id="meName" class="big-name"></b></div>
       <button id="renameMe" class="btn ghost">Change</button>
       <button id="signOutBtn" class="btn ghost" hidden>Sign out</button>
+    </div>
+    <div class="card-soft">
+      <h2 class="h2">Get paid back</h2>
+      <p class="hint">Add your UPI ID so friends who owe you can pay in one tap from GPay, PhonePe or Paytm. Only people in this trip can see it.</p>
+      <form id="upiForm" class="copy-row" autocomplete="off"><input id="upiInput" class="pill-input plain" placeholder="yourname@okaxis" maxlength="100" inputmode="email"><button class="btn orange" type="submit">Save</button></form>
     </div>
     <div class="card-soft danger-card">
       <h2 class="h2">Leave or delete</h2>

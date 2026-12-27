@@ -37,6 +37,15 @@ export class RemoteStore {
   addExpense(id, e) { return call("POST", `trips/${id}/expenses`, e); }
   updateExpense(id, eid, e) { return call("PUT", `trips/${id}/expenses/${eid}`, e); }
   deleteExpense(id, eid) { return call("DELETE", `trips/${id}/expenses/${eid}`); }
+  receiptUrl(id, e) { return e.has_receipt ? `/api/trips/${id}/expenses/${e.id}/receipt?v=${encodeURIComponent(e.created_at || "")}` : null; }
+  async uploadReceipt(id, eid, blob) {
+    const r = await fetch(`/api/trips/${id}/expenses/${eid}/receipt`, { method: "PUT", headers: { "content-type": blob.type }, body: blob });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Receipt didn't upload");
+  }
+  deleteReceipt(id, eid) { return call("DELETE", `trips/${id}/expenses/${eid}/receipt`); }
+  setMyUpi(id, upi, name) { return call("PUT", `trips/${id}/me`, { upi, name }); }
+  fx(from, to, date) { return call("GET", `fx?from=${from}&to=${to}&date=${date || ""}`); }
 }
 
 // ---- demo store (this browser only) ------------------------------------------------
@@ -119,13 +128,23 @@ export class DemoStore {
   savePlan(id, plan) { return this._with(id, (t) => { t.trip.plan = plan; }); }
   _exp(e, by) {
     return { kind: e.kind === "payment" ? "payment" : "expense", description: e.description || "Payment", amount: e.amount, paid_by: e.paidBy,
-      split: e.split.filter((x) => x.share > 0), category: e.kind === "payment" ? null : e.category || "other", spent_on: e.spentOn || null, created_by: by || null };
+      split: e.split.filter((x) => x.share > 0), category: e.kind === "payment" ? null : e.category || "other", spent_on: e.spentOn || null, created_by: by || null,
+      orig_amount: e.origCurrency ? e.origAmount : null, orig_currency: e.origCurrency || null, fx_rate: e.origCurrency ? e.fxRate : null,
+      split_mode: e.splitMode || null, meta: e.meta || null };
   }
+  receiptUrl(id, e) { return e.receipt_url || null; }
+  async uploadReceipt(id, eid, blob) {
+    const url = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
+    return this._with(id, (t) => { const x = (t.expenses || []).find((y) => y.id === eid); if (x) { x.receipt_url = url; x.has_receipt = 1; } });
+  }
+  deleteReceipt(id, eid) { return this._with(id, (t) => { const x = (t.expenses || []).find((y) => y.id === eid); if (x) { delete x.receipt_url; x.has_receipt = null; } }); }
+  setMyUpi(id, upi, name) { return this._with(id, (t) => { const m = t.members.find((y) => y.name === name); if (m) m.upi = upi || null; }); }
+  async fx() { throw new Error("Exchange rates need the live app. Type the rate yourself."); }
   addExpense(id, e) {
     return this._with(id, (t) => { const eid = rid(10); (t.expenses ||= []).unshift({ id: eid, ...this._exp(e, e.by), created_at: new Date().toISOString() }); return { id: eid }; });
   }
   updateExpense(id, eid, e) {
-    return this._with(id, (t) => { const x = (t.expenses || []).find((y) => y.id === eid); if (x) Object.assign(x, this._exp(e, x.created_by)); });
+    return this._with(id, (t) => { const x = (t.expenses || []).find((y) => y.id === eid); if (x) Object.assign(x, this._exp(e, x.created_by), { receipt_url: x.receipt_url, has_receipt: x.has_receipt }); });
   }
   deleteExpense(id, eid) { return this._with(id, (t) => { t.expenses = (t.expenses || []).filter((y) => y.id !== eid); }); }
   reset() { try { localStorage.removeItem(KEY); } catch {} memory = null; }

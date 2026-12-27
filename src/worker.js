@@ -57,6 +57,13 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      updated_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS expenses_trip ON expenses(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS receipts (
+     expense_id TEXT PRIMARY KEY,
+     trip_id TEXT NOT NULL,
+     mime TEXT NOT NULL,
+     data BLOB NOT NULL,
+     created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS receipts_trip ON receipts(trip_id)`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
@@ -70,6 +77,13 @@ const UPGRADES = [
   "ALTER TABLE members ADD COLUMN picture TEXT",
   "ALTER TABLE trips ADD COLUMN owner_id TEXT",
   "ALTER TABLE trips ADD COLUMN currency TEXT",
+  "ALTER TABLE members ADD COLUMN upi TEXT",
+  "ALTER TABLE expenses ADD COLUMN orig_amount INTEGER",
+  "ALTER TABLE expenses ADD COLUMN orig_currency TEXT",
+  "ALTER TABLE expenses ADD COLUMN fx_rate REAL",
+  "ALTER TABLE expenses ADD COLUMN split_mode TEXT",
+  "ALTER TABLE expenses ADD COLUMN meta_json TEXT",
+  "ALTER TABLE expenses ADD COLUMN has_receipt INTEGER",
 ];
 
 let schemaReady = false;
@@ -133,7 +147,35 @@ function cleanExpense(b) {
   if (!description) return { error: "Add a description" };
   const spentOn = /^\d{4}-\d{2}-\d{2}$/.test(b.spentOn || "") ? b.spentOn : null;
   const category = kind === "payment" ? null : EXPENSE_CATS.has(b.category) ? b.category : "other";
-  return { kind, amount, paidBy, split, description, spentOn, category };
+  // Paid in another currency: keep what was actually paid and the rate used.
+  let origAmount = null, origCurrency = null, fxRate = null;
+  if (b.origCurrency && /^[A-Z]{3}$/.test(b.origCurrency)) {
+    origAmount = Math.round(Number(b.origAmount));
+    fxRate = Number(b.fxRate);
+    if (!Number.isFinite(origAmount) || origAmount < 1 || origAmount > 10_000_000_000 || !(fxRate > 0) || fxRate > 1_000_000)
+      return { error: "Exchange rate is not valid" };
+    origCurrency = b.origCurrency;
+  }
+  const splitMode = ["equal", "exact", "percent", "shares", "items"].includes(b.splitMode) ? b.splitMode : null;
+  // Extra detail for editing later (percentages, shares, bill items). Size-capped; shown only as text.
+  let meta = null;
+  if (b.meta && typeof b.meta === "object") {
+    const m = {};
+    if (b.meta.weights && typeof b.meta.weights === "object") {
+      m.weights = {};
+      for (const [k, v] of Object.entries(b.meta.weights).slice(0, 60)) { const n = Number(v); if (text(k, 40) && Number.isFinite(n) && n >= 0) m.weights[text(k, 40)] = n; }
+    }
+    if (Array.isArray(b.meta.items)) {
+      m.items = b.meta.items.slice(0, 100).map((it) => ({
+        name: text(it?.name, 60), amount: Math.max(0, Math.round(Number(it?.amount) || 0)),
+        people: Array.isArray(it?.people) ? it.people.slice(0, 60).map((x) => text(x, 40)).filter(Boolean) : [],
+      }));
+      m.extra = Math.max(0, Math.round(Number(b.meta.extra) || 0));
+    }
+    meta = JSON.stringify(m);
+    if (meta.length > 20000) return { error: "Too many bill items" };
+  }
+  return { kind, amount, paidBy, split, description, spentOn, category, origAmount, origCurrency, fxRate, splitMode, meta };
 }
 
 const CATEGORIES = new Set(["food", "sight", "beach", "nature", "nightlife", "shopping", "stay", "other"]);
@@ -172,8 +214,8 @@ async function readTrip(db, id, user = null, authOn = false) {
   const [places, votes, members, expenses, org] = await db.batch([
     db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
     db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
-    db.prepare("SELECT name, joined_at, picture FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
-    db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
+    db.prepare("SELECT name, joined_at, picture, upi FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
+    db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at, orig_amount, orig_currency, fx_rate, split_mode, meta_json, has_receipt FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
     db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(id, trip.owner_id || ""),
   ]);
   const organizer = org.results[0];
@@ -200,7 +242,7 @@ async function readTrip(db, id, user = null, authOn = false) {
     places: places.results,
     votes: votes.results,
     members: members.results.map((m) => ({ ...m, organizer: !!organizer && m.name === organizer.name })),
-    expenses: expenses.results.map(({ split_json, ...e }) => ({ ...e, split: JSON.parse(split_json) })),
+    expenses: expenses.results.map(({ split_json, meta_json, ...e }) => ({ ...e, split: JSON.parse(split_json), meta: meta_json ? JSON.parse(meta_json) : null })),
   };
 }
 
@@ -251,6 +293,37 @@ async function googleLookup(env, url) {
   out.headers.set("cache-control", "public, max-age=21600");
   await cache.put(cacheKey, out.clone());
   return out;
+}
+
+// ---- exchange rates ------------------------------------------------------------
+const UPI_RE = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,63}$/;
+async function fxRate(from, to, date) {
+  const cache = caches.default;
+  const key = new Request(`https://cache.local/fx/${from}/${to}/${date}`);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const tries = [
+    // ECB reference rates (has history, most major currencies)
+    [`https://api.frankfurter.dev/v1/${date}?base=${from}&symbols=${to}`, (d) => d?.rates?.[to], "ECB rate", (d) => d?.date],
+    [`https://api.frankfurter.app/${date}?from=${from}&to=${to}`, (d) => d?.rates?.[to], "ECB rate", (d) => d?.date],
+    // Wider coverage (AED, LKR, NPR, VND...), latest only
+    [`https://open.er-api.com/v6/latest/${from}`, (d) => (d?.result === "success" ? d.rates?.[to] : undefined), "Market rate", () => "latest"],
+  ];
+  for (const [u, pick, source, day] of tries) {
+    try {
+      const r = await fetch(u, { headers: { accept: "application/json" } });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const rate = Number(pick(d));
+      if (rate > 0) {
+        const out = json({ rate, source, date: day(d) || date });
+        out.headers.set("cache-control", "public, max-age=43200");
+        await cache.put(key, out.clone());
+        return out;
+      }
+    } catch {}
+  }
+  return bad("Couldn't get an exchange rate right now. Type the rate yourself.", 502);
 }
 
 // ---- signed-in members -------------------------------------------------------
@@ -337,10 +410,20 @@ async function handleApi(request, env) {
     return bad("You're making changes very fast. Wait a minute and try again.", 429);
 
   let body = {};
-  if (method === "POST" || method === "PUT") {
+  const isReceipt = parts[0] === "trips" && parts[2] === "expenses" && parts[4] === "receipt";
+  if ((method === "POST" || method === "PUT") && !isReceipt) {
     const raw = await request.text();
     if (raw.length > 500_000) return bad("Too large", 413);
     try { body = raw ? JSON.parse(raw) : {}; } catch { return bad("Bad JSON"); }
+  }
+
+  // GET /api/fx?from=USD&to=INR&date=2027-01-15 -> exchange rate for that day (or latest)
+  if (parts[0] === "fx" && method === "GET") {
+    const from = url.searchParams.get("from"), to = url.searchParams.get("to");
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("date") || "") ? url.searchParams.get("date") : "latest";
+    if (!/^[A-Z]{3}$/.test(from || "") || !/^[A-Z]{3}$/.test(to || "")) return bad("Pick two currencies");
+    if (from === to) return json({ rate: 1, source: "same" });
+    return fxRate(from, to, date);
   }
 
   // GET /api/trips -> the trips I'm in (signed-in only)
@@ -404,9 +487,23 @@ async function handleApi(request, env) {
     await db.batch([
       db.prepare("DELETE FROM votes WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM expenses WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM receipts WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trips WHERE id = ?").bind(tripId),
+    ]);
+    return json({ ok: true });
+  }
+
+  // PUT /api/trips/:id/me {upi} -> how friends can pay me back
+  if (parts[2] === "me" && method === "PUT") {
+    const upi = text(body.upi, 300);
+    if (upi && !UPI_RE.test(upi)) return bad("That doesn't look like a UPI ID (like name@okaxis)");
+    const name = me || text(body.name, 40);
+    if (!name) return bad("A name is needed");
+    await db.batch([
+      db.prepare("UPDATE members SET upi = ? WHERE trip_id = ? AND name = ?").bind(upi || null, tripId, name),
+      bump(db, tripId),
     ]);
     return json({ ok: true });
   }
@@ -529,27 +626,77 @@ async function handleApi(request, env) {
     if (count.n >= 3000) return bad("This trip already has 3000 expenses", 409);
     const id = randomId(10);
     await db.batch([
-      db.prepare(`INSERT INTO expenses (id, trip_id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id, tripId, e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, me || text(body.by, 40) || null, now),
+      db.prepare(`INSERT INTO expenses (id, trip_id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at,
+                    orig_amount, orig_currency, fx_rate, split_mode, meta_json)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, tripId, e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, me || text(body.by, 40) || null, now,
+          e.origAmount, e.origCurrency, e.fxRate, e.splitMode, e.meta),
       bump(db, tripId),
     ]);
     return json({ id }, 201);
   }
 
   if (parts[2] === "expenses" && parts[3] && (method === "PUT" || method === "DELETE") && !isOrganizer) {
+    // (also covers PUT/DELETE of /expenses/:eid/receipt)
     const ex = await db.prepare("SELECT created_by FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
     if (!ex) return bad("Expense not found", 404);
     if (!me || ex.created_by !== me) return bad("Only the organizer or the person who added this can change it", 403);
+  }
+
+  // Receipt photo: GET to view (any member), PUT to upload (organizer or whoever added it), DELETE to remove.
+  if (parts[2] === "expenses" && parts[3] && parts[4] === "receipt") {
+    const ex = await db.prepare("SELECT id FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
+    if (!ex) return bad("Expense not found", 404);
+    if (method === "GET") {
+      const r = await db.prepare("SELECT mime, data FROM receipts WHERE expense_id = ? AND trip_id = ?").bind(parts[3], tripId).first();
+      if (!r) return bad("No receipt", 404);
+      return new Response(r.data instanceof ArrayBuffer ? r.data : new Uint8Array(r.data), {
+        headers: { "content-type": r.mime, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'", "content-disposition": "inline" },
+      });
+    }
+    if (method === "PUT") {
+      const mime = (request.headers.get("content-type") || "").split(";")[0].trim();
+      if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) return bad("Receipts must be a JPG, PNG or WebP photo");
+      const len = Number(request.headers.get("content-length") || 0);
+      if (len > 900_000) return bad("That photo is too big (max 900 KB)", 413);
+      const ab = await request.arrayBuffer();
+      const buf = new Uint8Array(ab);
+      if (!buf.length || buf.length > 900_000) return bad("That photo is too big (max 900 KB)", 413);
+      // Check the file really is the image type it claims to be (magic bytes).
+      const isJpg = buf[0] === 0xff && buf[1] === 0xd8, isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      const isWebp = buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45;
+      if (!((mime === "image/jpeg" && isJpg) || (mime === "image/png" && isPng) || (mime === "image/webp" && isWebp))) return bad("That file isn't a photo");
+      const count = await db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE trip_id = ?").bind(tripId).first();
+      const had = await db.prepare("SELECT 1 FROM receipts WHERE expense_id = ?").bind(parts[3]).first();
+      if (!had && count.n >= 300) return bad("This trip already has 300 receipts", 409);
+      await db.batch([
+        db.prepare("INSERT OR REPLACE INTO receipts (expense_id, trip_id, mime, data, created_at) VALUES (?, ?, ?, ?, ?)").bind(parts[3], tripId, mime, ab, now),
+        db.prepare("UPDATE expenses SET has_receipt = 1 WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
+        bump(db, tripId),
+      ]);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await db.batch([
+        db.prepare("DELETE FROM receipts WHERE expense_id = ? AND trip_id = ?").bind(parts[3], tripId),
+        db.prepare("UPDATE expenses SET has_receipt = NULL WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
+        bump(db, tripId),
+      ]);
+      return json({ ok: true });
+    }
+    return bad("Not found", 404);
   }
 
   // PUT /api/trips/:id/expenses/:eid -> edit
   if (parts[2] === "expenses" && parts[3] && method === "PUT") {
     const e = cleanExpense(body);
     if (e.error) return bad(e.error);
-    const r = await db.prepare(`UPDATE expenses SET kind = ?, description = ?, amount = ?, paid_by = ?, split_json = ?, category = ?, spent_on = ?, updated_at = ?
+    const r = await db.prepare(`UPDATE expenses SET kind = ?, description = ?, amount = ?, paid_by = ?, split_json = ?, category = ?, spent_on = ?, updated_at = ?,
+                                  orig_amount = ?, orig_currency = ?, fx_rate = ?, split_mode = ?, meta_json = ?
                                 WHERE id = ? AND trip_id = ?`)
-      .bind(e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, now, parts[3], tripId).run();
+      .bind(e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, now,
+        e.origAmount, e.origCurrency, e.fxRate, e.splitMode, e.meta, parts[3], tripId).run();
     if (!r.meta?.changes) return bad("Expense not found", 404);
     await bump(db, tripId).run();
     return json({ ok: true });
@@ -559,6 +706,7 @@ async function handleApi(request, env) {
   if (parts[2] === "expenses" && parts[3] && method === "DELETE") {
     await db.batch([
       db.prepare("DELETE FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
+      db.prepare("DELETE FROM receipts WHERE expense_id = ? AND trip_id = ?").bind(parts[3], tripId),
       bump(db, tripId),
     ]);
     return json({ ok: true });

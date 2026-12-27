@@ -118,7 +118,7 @@ export async function photosNear(lat, lon, radius = 250) {
   const u = new URL("https://commons.wikimedia.org/w/api.php");
   const params = {
     action: "query", generator: "geosearch", ggscoord: `${lat}|${lon}`, ggsradius: String(radius),
-    ggsnamespace: "6", ggslimit: "12", prop: "imageinfo", iiprop: "url|mime", iiurlwidth: "640",
+    ggsnamespace: "6", ggslimit: "12", prop: "imageinfo", iiprop: "url|mime", iiurlwidth: "500", // Wikimedia only serves its standard thumbnail sizes (w.wiki/GHai) to other sites
     format: "json", origin: "*",
   };
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
