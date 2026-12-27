@@ -28,6 +28,7 @@ export class RemoteStore {
   removeMember(id, name) { return call("DELETE", `trips/${id}/members/${encodeURIComponent(name)}`); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
+  setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
   addFeedback(id, f) { return call("POST", `trips/${id}/feedback`, f); }
   deleteFeedback(id, fid) { return call("DELETE", `trips/${id}/feedback/${fid}`); }
   setAttendance(id, a) { return call("POST", `trips/${id}/attendance`, a); }
@@ -96,6 +97,9 @@ export class DemoStore {
     const out = structuredClone(t);
     out.trip.canDelete = true;
     out.trip.isOrganizer = true;
+    out.trip.isOwner = true;
+    out.trip.myRole = "owner";
+    out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
     out.expenses = (out.expenses || []).slice().sort((a, b) => (b.spent_on || b.created_at).localeCompare(a.spent_on || a.created_at));
@@ -107,6 +111,7 @@ export class DemoStore {
   removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
   letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }
   makeOrganizer() { return Promise.reject(new Error("Handing over needs the live app with sign-in.")); }
+  setRole(id, name, role) { return this._with(id, (t) => { const m = t.members.find((x) => x.name === name); if (m) m.role = role === "member" ? null : role; }); }
   addFeedback(id, { day, kind, text, author }) {
     return this._with(id, (t) => {
       t.feedback ||= [];

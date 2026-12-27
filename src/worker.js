@@ -100,6 +100,8 @@ const UPGRADES = [
   "ALTER TABLE expenses ADD COLUMN split_mode TEXT",
   "ALTER TABLE expenses ADD COLUMN meta_json TEXT",
   "ALTER TABLE expenses ADD COLUMN has_receipt INTEGER",
+  // Roles: NULL = member, "co" = co-organizer, "money" = money keeper. The organizer is trips.owner_id.
+  "ALTER TABLE members ADD COLUMN role TEXT",
 ];
 
 let schemaReady = false;
@@ -125,9 +127,16 @@ async function allowed(limiter, key) {
 const bad = (msg, status = 400) => json({ error: msg }, status);
 
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+// Unbiased: bytes that would favour some letters are thrown away and redrawn.
 function randomId(len = 8) {
-  const bytes = crypto.getRandomValues(new Uint8Array(len));
-  return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+  const out = [];
+  const cap = 256 - (256 % ALPHABET.length);
+  while (out.length < len) {
+    for (const b of crypto.getRandomValues(new Uint8Array(len * 2))) {
+      if (b < cap && out.length < len) out.push(ALPHABET[b % ALPHABET.length]);
+    }
+  }
+  return out.join("");
 }
 
 // ---- input cleaning ---------------------------------------------------------
@@ -262,6 +271,8 @@ function cleanPrefs(b) {
   return out;
 }
 
+const ROLES = ["co", "money"];
+
 // ---- trip read ---------------------------------------------------------------
 async function readTrip(db, id, user = null, authOn = false) {
   const banRows = await db.prepare("SELECT user_id, name, created_at FROM trip_bans WHERE trip_id = ? ORDER BY created_at").bind(id).all().catch(() => ({ results: [] }));
@@ -270,12 +281,16 @@ async function readTrip(db, id, user = null, authOn = false) {
   const [places, votes, members, expenses, org, feedback] = await db.batch([
     db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
     db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
-    db.prepare("SELECT name, joined_at, picture, upi FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
+    db.prepare("SELECT name, joined_at, picture, upi, role, user_id IS NOT NULL AS signed_in FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
     db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at, orig_amount, orig_currency, fx_rate, split_mode, meta_json, has_receipt FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
     db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(id, trip.owner_id || ""),
     db.prepare("SELECT id, day, author, kind, text, created_at FROM plan_feedback WHERE trip_id = ? ORDER BY created_at DESC LIMIT 500").bind(id),
   ]);
   const organizer = org.results[0];
+  const isOwner = !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id);
+  const mine = user ? await db.prepare("SELECT role FROM members WHERE trip_id = ? AND user_id = ?").bind(id, user.id).first() : null;
+  const myRole = isOwner ? "owner" : (ROLES.includes(mine?.role) ? mine.role : "member");
+  const canRun = myRole === "owner" || myRole === "co";
   return {
     trip: {
       id: trip.id,
@@ -293,15 +308,20 @@ async function readTrip(db, id, user = null, authOn = false) {
       prefs: trip.prefs_json ? JSON.parse(trip.prefs_json) : null,
       // Who may delete it: the creator. Trips made before sign-in existed have no owner, so any member may.
       canDelete: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
-      // The organizer (creator) runs the plan and settings. Trips with no owner let anyone do it.
-      isOrganizer: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
+      // The organizer (creator) and co-organizers run the plan and settings. Trips with no owner let anyone do it.
+      isOrganizer: canRun,
+      isOwner,
+      myRole,
       organizer: trip.owner_id ? (organizer?.name || null) : null,
     },
     places: places.results,
     votes: votes.results,
-    members: members.results.map((m) => ({ ...m, organizer: !!organizer && m.name === organizer.name })),
+    members: members.results.map(({ role, signed_in, ...m }) => {
+      const owner = !!organizer && m.name === organizer.name;
+      return { ...m, organizer: owner, role: owner ? "owner" : (ROLES.includes(role) ? role : "member"), signedIn: !!signed_in };
+    }),
     feedback: feedback.results,
-    removed: (!authOn || !trip.owner_id || (user && trip.owner_id === user.id)) ? banRows.results.map((b) => ({ userId: b.user_id, name: b.name, at: b.created_at })) : [],
+    removed: canRun ? banRows.results.map((b) => ({ userId: b.user_id, name: b.name, at: b.created_at })) : [],
     expenses: expenses.results.map(({ split_json, meta_json, ...e }) => ({ ...e, split: JSON.parse(split_json), meta: meta_json ? JSON.parse(meta_json) : null })),
   };
 }
@@ -505,7 +525,7 @@ async function handleApi(request, env) {
     const center = Array.isArray(body.center) ? [num(body.center[0], -90, 90), num(body.center[1], -180, 180)] : [null, null];
     const bbox = Array.isArray(body.bbox) && body.bbox.length === 4 && body.bbox.every((v) => Number.isFinite(Number(v)))
       ? JSON.stringify(body.bbox.map(Number)) : null;
-    const id = randomId(8);
+    const id = randomId(12);
     await db.prepare(
       `INSERT INTO trips (id, name, destination, center_lat, center_lon, bbox, days, start_date, group_size, created_at, owner_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -519,33 +539,43 @@ async function handleApi(request, env) {
 
   if (parts[0] !== "trips" || !parts[1]) return bad("Not found", 404);
   const tripId = parts[1];
-  if (!/^[a-z0-9]{6,12}$/.test(tripId)) return bad("Not found", 404);
+  // Asking for trips that don't exist is how someone would guess links, so those misses are capped per person.
+  const missing = async () => (await allowed(env.AUTH_LIMITER, `miss:${user?.id || request.headers.get("cf-connecting-ip") || "local"}`))
+    ? bad("Trip not found", 404) : bad("Too many wrong trip links. Wait a minute.", 429);
+  if (!/^[a-z0-9]{6,12}$/.test(tripId)) return missing();
   if (user && (await db.prepare("SELECT 1 FROM trip_bans WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first()))
     return bad("The organizer removed you from this trip", 403);
 
   // GET /api/trips/:id/version -> cheap change check for polling
   if (parts[2] === "version" && method === "GET") {
     const row = await db.prepare("SELECT version FROM trips WHERE id = ?").bind(tripId).first();
-    return row ? json({ version: row.version }) : bad("Trip not found", 404);
+    return row ? json({ version: row.version }) : missing();
   }
 
   // GET /api/trips/:id
   if (parts.length === 2 && method === "GET") {
     const data = await readTrip(db, tripId, user, authOn);
-    return data ? json(data) : bad("Trip not found", 404);
+    return data ? json(data) : missing();
   }
 
   const tripRow = await db.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(tripId).first();
-  if (!tripRow) return bad("Trip not found", 404);
-  const isOrganizer = !authOn || !tripRow.owner_id || tripRow.owner_id === user.id;
-  const organizerOnly = () => bad("Only the trip's organizer can do this", 403);
+  if (!tripRow) return missing();
+  const isOwner = !authOn || !tripRow.owner_id || tripRow.owner_id === user.id;
+  const myRow = user && !isOwner ? await db.prepare("SELECT role FROM members WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first() : null;
+  const myRole = isOwner ? "owner" : (ROLES.includes(myRow?.role) ? myRow.role : "member");
+  // Organizer or co-organizer: plan, settings, places, people.
+  const isOrganizer = myRole === "owner" || myRole === "co";
+  // Money keeper (or an organizer): any expense.
+  const canMoney = isOrganizer || myRole === "money";
+  const organizerOnly = () => bad("Only the trip's organizers can do this", 403);
+  const ownerOnly = () => bad("Only the person who runs this trip can do this", 403);
   const now = new Date().toISOString();
   // The signed-in person's name in this trip (joins them if needed). Null when sign-in is off.
   const me = user ? await memberName(db, tripId, user) : null;
 
   // DELETE /api/trips/:id -> delete the whole trip for everyone (creator only)
   if (parts.length === 2 && method === "DELETE") {
-    if (!isOrganizer) return bad("Only the person who made this trip can delete it", 403);
+    if (!isOwner) return bad("Only the person who made this trip can delete it", 403);
     await db.batch([
       db.prepare("DELETE FROM votes WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM expenses WHERE trip_id = ?").bind(tripId),
@@ -563,9 +593,10 @@ async function handleApi(request, env) {
   if (parts[2] === "members" && parts[3] && method === "DELETE") {
     if (!isOrganizer) return organizerOnly();
     const name = text(decodeURIComponent(parts[3]), 40);
-    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
+    const m = await db.prepare("SELECT user_id, role FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
     if (!m) return bad("Not in this trip", 404);
     if (m.user_id && m.user_id === tripRow.owner_id) return bad("The organizer can't be removed. Make someone else organizer first.");
+    if (m.role === "co" && !isOwner) return bad("Only the organizer can remove a co-organizer", 403);
     if (name === me) return bad("Use Leave trip to remove yourself");
     const stmts = [
       db.prepare("DELETE FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name),
@@ -584,12 +615,33 @@ async function handleApi(request, env) {
     return json({ ok: true });
   }
 
-  // POST /api/trips/:id/organizer {name} -> hand the organizer role to another signed-in member
+  // POST /api/trips/:id/organizer {name} -> hand the organizer role to another signed-in member.
+  // The old organizer stays on as a co-organizer.
   if (parts[2] === "organizer" && method === "POST") {
-    if (!isOrganizer) return organizerOnly();
-    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, text(body.name, 40)).first();
+    if (!isOwner) return ownerOnly();
+    const name = text(body.name, 40);
+    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
     if (!m || !m.user_id) return bad("Pick someone who has signed in to this trip");
-    await db.prepare("UPDATE trips SET owner_id = ?, version = version + 1 WHERE id = ?").bind(m.user_id, tripId).run();
+    const stmts = [
+      db.prepare("UPDATE trips SET owner_id = ?, version = version + 1 WHERE id = ?").bind(m.user_id, tripId),
+      db.prepare("UPDATE members SET role = NULL WHERE trip_id = ? AND name = ?").bind(tripId, name),
+    ];
+    if (tripRow.owner_id) stmts.push(db.prepare("UPDATE members SET role = 'co' WHERE trip_id = ? AND user_id = ?").bind(tripId, tripRow.owner_id));
+    await db.batch(stmts);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/role {name, role: "co" | "money" | "member"} -> the organizer gives someone a role
+  if (parts[2] === "role" && method === "POST") {
+    if (!isOwner) return ownerOnly();
+    const name = text(body.name, 40);
+    const role = ROLES.includes(body.role) ? body.role : body.role === "member" ? null : undefined;
+    if (role === undefined) return bad("Pick a role");
+    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
+    if (!m) return bad("Not in this trip", 404);
+    if (m.user_id && m.user_id === tripRow.owner_id) return bad("That's the organizer");
+    if (role && !m.user_id && authOn) return bad("They need to sign in to this trip first");
+    await db.batch([db.prepare("UPDATE members SET role = ? WHERE trip_id = ? AND name = ?").bind(role, tripId, name), bump(db, tripId)]);
     return json({ ok: true });
   }
 
@@ -783,11 +835,11 @@ async function handleApi(request, env) {
     return json({ id }, 201);
   }
 
-  if (parts[2] === "expenses" && parts[3] && (method === "PUT" || method === "DELETE") && !isOrganizer) {
+  if (parts[2] === "expenses" && parts[3] && (method === "PUT" || method === "DELETE") && !canMoney) {
     // (also covers PUT/DELETE of /expenses/:eid/receipt)
     const ex = await db.prepare("SELECT created_by FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
     if (!ex) return bad("Expense not found", 404);
-    if (!me || ex.created_by !== me) return bad("Only the organizer or the person who added this can change it", 403);
+    if (!me || ex.created_by !== me) return bad("Only the organizers, the money keeper or the person who added this can change it", 403);
   }
 
   // Receipt photo: GET to view (any member), PUT to upload (organizer or whoever added it), DELETE to remove.

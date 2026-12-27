@@ -94,6 +94,7 @@ export async function routeThrough(points) {
   const chunks = [];
   for (let i = 0; i < points.length - 1; i += 24) chunks.push(points.slice(i, i + 25));
   let km = 0, minutes = 0, geometry = [];
+  const legs = [];
   for (const c of chunks) {
     const d = await getJSON(`${OSRM}/route/v1/driving/${coordStr(c)}?overview=full&geometries=geojson`, { timeout: 12000 });
     if (d.code !== "Ok" || !d.routes?.[0]) throw new Error("No route");
@@ -101,8 +102,18 @@ export async function routeThrough(points) {
     km += r.distance / 1000;
     minutes += r.duration / 60;
     geometry = geometry.concat(r.geometry.coordinates.map(([lo, la]) => [la, lo]));
+    for (const l of r.legs || []) legs.push({ km: l.distance / 1000, minutes: l.duration / 60 });
   }
-  return { km, minutes, geometry };
+  return { km, minutes, geometry, legs };
+}
+
+// Road distance and time from one point to many (one call). Returns [{km, minutes}] in the same order.
+export async function distancesFrom(origin, points) {
+  if (!points.length) return [];
+  if (points.length > 90) throw new Error("Too many points");
+  const d = await getJSON(`${OSRM}/table/v1/driving/${coordStr([origin, ...points])}?sources=0&annotations=duration,distance`, { timeout: 15000 });
+  if (d.code !== "Ok") throw new Error("No table");
+  return points.map((_, i) => ({ km: d.distances?.[0]?.[i + 1] == null ? null : d.distances[0][i + 1] / 1000, minutes: d.durations?.[0]?.[i + 1] == null ? null : d.durations[0][i + 1] / 60 }));
 }
 
 // Travel-time matrix (minutes) between all points, for the planner.

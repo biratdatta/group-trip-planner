@@ -2,7 +2,7 @@ import { pickStore } from "./store.js";
 import { SAMPLE_CATALOG, SAMPLE_TRIP } from "./sample.js";
 import {
   CATEGORIES, searchPlaces, routeThrough, travelMatrix, photosNear, ideasNear, ideasInArea,
-  googleInfo, googleSearchLink, googleDirectionsLink, weatherAt,
+  googleInfo, googleSearchLink, googleDirectionsLink, weatherAt, distancesFrom,
 } from "./providers.js";
 import { haversineKm, estimateDrive, tally } from "./planner.js";
 import { sceneSvg, placeArt, sceneKey } from "./art.js";
@@ -144,25 +144,176 @@ function ensureBigMap() {
   baseTiles(bigMap, $("bigMap"));
   bigLayer = L.layerGroup().addTo(bigMap);
 }
+// ---- Map tab: all places with distances from the stay, or one day's route ----
+const mapKm = (km) => (km == null ? "" : km < 1 ? `${Math.round(km * 1000)} m` : `${km < 10 ? km.toFixed(1) : Math.round(km)} km`);
+const MODE_WORD = { drive: "by road", walk: "walking", transit: "by bus or train" };
+function mapViewNow() {
+  const plan = S.data.trip.plan;
+  if (S.mapView == null || S.mapView === "all" || !plan || S.mapView >= plan.days.length) return "all";
+  return S.mapView;
+}
 function drawBigMap(fit) {
   if (!bigMap) return;
   bigLayer.clearLayers();
   const { trip, places, votes } = S.data;
+  const view = mapViewNow();
   const pts = [];
-  for (const p of places) {
-    const t = tally(p.id, votes);
-    L.marker([p.lat, p.lon], { icon: pinIcon(t.status, t.yes ? String(t.yes) : ""), title: p.name })
-      .on("click", () => openPlace(p.id)).addTo(bigLayer);
-    pts.push([p.lat, p.lon]);
+  if (view === "all") {
+    for (const p of places) {
+      const t = tally(p.id, votes);
+      L.marker([p.lat, p.lon], { icon: pinIcon(`${t.status}${S.mapFocus === p.id ? " focus" : ""}`, t.yes ? String(t.yes) : ""), title: p.name, zIndexOffset: S.mapFocus === p.id ? 800 : 0 })
+        .on("click", () => focusPlaceOnMap(p.id)).addTo(bigLayer);
+      pts.push([p.lat, p.lon]);
+    }
+    const stays = [trip.base, ...Object.values(cleanPrefs(trip.prefs).stays)].filter(Boolean);
+    const seen = new Set();
+    for (const st of stays) {
+      const k = `${st.lat},${st.lon}`; if (seen.has(k)) continue; seen.add(k);
+      L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name, zIndexOffset: 500 }).bindTooltip(esc(st.name)).addTo(bigLayer);
+      pts.push([st.lat, st.lon]);
+    }
+    // The line from the stay to the place you tapped.
+    const fp = S.mapFocus && placeById(S.mapFocus);
+    const geo = fp && S._focusGeo?.id === fp.id ? S._focusGeo.geometry : fp && trip.base ? [[trip.base.lat, trip.base.lon], [fp.lat, fp.lon]] : null;
+    if (geo && trip.base) L.polyline(geo, { color: "#2f6fe4", weight: 4, opacity: .85, dashArray: S._focusGeo?.id === fp.id ? null : "6 8" }).addTo(bigLayer);
+  } else {
+    const d = trip.plan.days[view];
+    const color = DAY_COLORS[view % DAY_COLORS.length];
+    const stops = dayItems(d, view).filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter(Boolean);
+    const r = S._dayRoute?.key === dayRouteKey(view) ? S._dayRoute : null;
+    const geo = r?.geometry || d.geometry;
+    if (geo?.length > 1) {
+      L.polyline(geo, { color: "#fff", weight: 9, opacity: .9 }).addTo(bigLayer);
+      L.polyline(geo, { color, weight: 5, dashArray: (r ? r.estimated : d.estimated) ? "8 8" : null }).addTo(bigLayer);
+    }
+    stops.forEach((p, k) => { L.marker([p.lat, p.lon], { icon: pinIcon("in", String(k + 1), color), title: p.name, zIndexOffset: 600 }).on("click", () => openPlace(p.id)).addTo(bigLayer); pts.push([p.lat, p.lon]); });
+    const { start, end } = endsFor(view);
+    for (const st of [start, end].filter((x, k, arr) => x && (k === 0 || arr[0]?.lat !== x.lat || arr[0]?.lon !== x.lon))) {
+      L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name, zIndexOffset: 500 }).bindTooltip(esc(st.name)).addTo(bigLayer); pts.push([st.lat, st.lon]);
+    }
   }
-  const stays = [trip.base, ...Object.values(cleanPrefs(trip.prefs).stays)].filter(Boolean);
-  const seen = new Set();
-  for (const st of stays) {
-    const k = `${st.lat},${st.lon}`; if (seen.has(k)) continue; seen.add(k);
-    L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name, zIndexOffset: 500 }).bindTooltip(esc(st.name)).addTo(bigLayer);
-    pts.push([st.lat, st.lon]);
+  renderMapPanel();
+  if (fit) {
+    // Keep the pins clear of the chips and the panel.
+    const wide = innerWidth >= 1024, ph = $("mapPanel")?.offsetHeight || 0;
+    const opts = wide ? { paddingTopLeft: [390, 80], paddingBottomRight: [50, 40], maxZoom: 15 } : { paddingTopLeft: [28, 70], paddingBottomRight: [28, Math.min(ph, innerHeight * .5) + 24], maxZoom: 15 };
+    if (pts.length > 1) bigMap.fitBounds(pts, opts); else fitTo(bigMap, pts, trip);
   }
-  if (fit) fitTo(bigMap, pts, trip);
+}
+function setMapView(v) {
+  S.mapView = v; S.mapFocus = null; S._focusGeo = null;
+  drawBigMap(true);
+  if (v !== "all") loadDayRoute(v);
+}
+function dayRouteKey(di) {
+  const d = S.data.trip.plan?.days[di];
+  return d ? `${S.tripId}:${di}:${dayItems(d, di).filter((i) => i.type === "place").map((i) => i.placeId).join(",")}:${prefsNow().mode}` : "";
+}
+async function loadDayRoute(di) {
+  const key = dayRouteKey(di);
+  if (S._dayRoute?.key === key) return;
+  const d = S.data.trip.plan.days[di];
+  const stops = dayItems(d, di).filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter(Boolean);
+  const { start, end } = endsFor(di);
+  const pts = [...(start ? [start] : []), ...stops, ...(end ? [end] : [])];
+  const estLegs = pts.slice(1).map((p, k) => { const km = haversineKm(pts[k], p); const mode = prefsNow().mode; return { km: mode === "drive" ? estimateDrive(km).km : km * 1.3, minutes: travelMinutes(pts[k], p, mode) }; });
+  let out = { key, pts, legs: estLegs, geometry: pts.map((p) => [p.lat, p.lon]), estimated: true };
+  S._dayRoute = out;
+  if (prefsNow().mode === "drive" && pts.length > 1) {
+    try {
+      const r = await routeThrough(pts);
+      if (r.legs?.length === pts.length - 1) out = { key, pts, legs: r.legs, geometry: thin(r.geometry), estimated: false };
+    } catch {}
+  }
+  S._dayRoute = out;
+  if (S.tab === "map" && mapViewNow() === di) drawBigMap(false);
+}
+async function loadDistances() {
+  const base = S.data.trip.base;
+  const places = S.data.places.filter((p) => p.category !== "stay");
+  const key = base ? `${S.tripId}:${base.lat},${base.lon}:${places.map((p) => p.id).join(",")}:${prefsNow().mode}` : "";
+  if (!base || S._dist?.key === key) return;
+  const mode = prefsNow().mode;
+  const est = new Map(places.map((p) => { const km = haversineKm(base, p); return [p.id, { km: mode === "drive" ? estimateDrive(km).km : km * 1.3, minutes: travelMinutes(base, p, mode), estimated: true }]; }));
+  S._dist = { key, by: est };
+  if (mode === "drive" && places.length) {
+    try {
+      const r = await distancesFrom(base, places);
+      const by = new Map(places.map((p, k) => [p.id, r[k].km == null ? est.get(p.id) : { km: r[k].km, minutes: r[k].minutes, estimated: false }]));
+      S._dist = { key, by };
+      if (S.tab === "map" && mapViewNow() === "all") renderMapPanel();
+    } catch {}
+  }
+}
+async function focusPlaceOnMap(id) {
+  const p = placeById(id); if (!p) return;
+  S.mapFocus = S.mapFocus === id ? null : id;
+  S._focusGeo = null;
+  drawBigMap(false);
+  if (!S.mapFocus) return;
+  const base = S.data.trip.base;
+  const b = base ? L.latLngBounds([[base.lat, base.lon], [p.lat, p.lon]]) : null;
+  if (b) bigMap.flyToBounds(b, { padding: [60, 60], maxZoom: 14, duration: .6 }); else bigMap.flyTo([p.lat, p.lon], 14, { duration: .6 });
+  $("mapPanel").querySelector(`[data-mp="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (base && prefsNow().mode === "drive") {
+    try {
+      const r = await routeThrough([base, p]);
+      if (S.mapFocus === id) { S._focusGeo = { id, geometry: thin(r.geometry) }; drawBigMap(false); }
+    } catch {}
+  }
+}
+function renderMapPanel() {
+  const panel = $("mapPanel"), bar = $("mapBar");
+  if (!panel) return;
+  const { trip, places, votes } = S.data;
+  const plan = trip.plan;
+  const view = mapViewNow();
+  bar.innerHTML = `<button class="mchip ${view === "all" ? "on" : ""}" data-mv="all" role="tab" aria-selected="${view === "all"}">All places</button>${plan ? plan.days.map((_, di) => `<button class="mchip ${view === di ? "on" : ""}" data-mv="${di}" role="tab" aria-selected="${view === di}" style="--dc:${DAY_COLORS[di % DAY_COLORS.length]}"><i></i>Day ${di + 1}</button>`).join("") : ""}`;
+  bar.querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => setMapView(b.dataset.mv === "all" ? "all" : +b.dataset.mv)));
+  const mode = prefsNow().mode;
+  const collapsed = S.mapCollapsed ? "collapsed" : "";
+  if (view === "all") {
+    const base = trip.base;
+    loadDistances();
+    const dist = S._dist?.by;
+    const list = places.filter((p) => p.category !== "stay").map((p) => ({ p, t: tally(p.id, votes), d: dist?.get(p.id) }));
+    if (base) list.sort((a, b) => (a.d?.km ?? 1e9) - (b.d?.km ?? 1e9));
+    const anyEst = list.some((x) => x.d?.estimated);
+    panel.className = `map-panel ${collapsed}`;
+    panel.innerHTML = `<button class="mp-grip" id="mpToggle" aria-label="${S.mapCollapsed ? "Show list" : "Hide list"}"><span></span></button>
+      <div class="mp-head"><div><b>${base ? "Distance from your stay" : "Places on the map"}</b><small>${base ? `From ${esc(base.name)} · ${MODE_WORD[mode]}${anyEst ? " · rough" : ""}` : "Set your stay in Plan to see how far each place is."}</small></div></div>
+      <ul class="mp-list">${list.map(({ p, t, d }) => `<li class="${S.mapFocus === p.id ? "on" : ""}" data-mp="${esc(p.id)}">
+          <button class="mp-row" data-focus="${esc(p.id)}"><span class="mp-dot ${t.status}"></span><span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes</small></span>
+          ${d ? `<span class="mp-dist"><b>${mapKm(d.km)}</b><small>${fmtDur(d.minutes)}</small></span>` : ""}</button>
+          ${S.mapFocus === p.id ? `<div class="mp-acts"><button class="btn ghost sm" data-open="${esc(p.id)}">Details</button>${base ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(base, [p]))}" target="_blank" rel="noopener">Directions</a>` : ""}</div>` : ""}</li>`).join("") || `<li class="mp-empty">No places yet. Add some from Home.</li>`}</ul>
+      <div class="mp-legend"><span><i class="lg in"></i>In</span><span><i class="lg undecided"></i>Undecided</span><span><i class="lg out"></i>Out</span><span><i class="lg base"></i>Stay</span></div>`;
+  } else {
+    const d = plan.days[view];
+    const color = DAY_COLORS[view % DAY_COLORS.length];
+    const items = dayItems(d, view);
+    const stops = items.filter((i) => i.type === "place").map((i) => ({ it: i, p: placeById(i.placeId) })).filter((x) => x.p);
+    const r = S._dayRoute?.key === dayRouteKey(view) ? S._dayRoute : null;
+    const { start, end } = endsFor(view);
+    const legs = r?.legs || [];
+    const off = start ? 1 : 0;
+    const totKm = legs.reduce((a, l) => a + (l.km || 0), 0), totMin = legs.reduce((a, l) => a + (l.minutes || 0), 0);
+    const leg = (k) => legs[k] ? `<li class="mp-leg"><span class="mp-line" style="--dc:${color}"></span><small>${mapKm(legs[k].km)} · ${fmtDur(legs[k].minutes)}${r?.estimated ? " (rough)" : ""}</small></li>` : "";
+    const allPts = [...stops.map((x) => x.p), ...(end ? [end] : [])];
+    panel.className = `map-panel ${collapsed}`;
+    panel.innerHTML = `<button class="mp-grip" id="mpToggle" aria-label="${S.mapCollapsed ? "Show route" : "Hide route"}"><span></span></button>
+      <div class="mp-head"><div><b><i class="mp-daydot" style="background:${color}"></i>Day ${view + 1}${dayDate(view) ? ` · ${esc(dayDate(view))}` : ""}</b>
+        <small>${stops.length} stop${stops.length === 1 ? "" : "s"}${legs.length ? ` · ${mapKm(totKm)} · ${fmtDur(totMin)} ${mode === "drive" ? "on the road" : MODE_WORD[mode]}` : ""}</small></div></div>
+      <ol class="mp-route">
+        ${start ? `<li class="mp-stop"><span class="mp-num h">H</span><span class="grow"><b>${esc(start.name)}</b><small>Leave ${esc(fromMin(winFor(view).start))}</small></span></li>${leg(0)}` : ""}
+        ${stops.map(({ it, p }, k) => `<li class="mp-stop"><button class="mp-row" data-open="${esc(p.id)}"><span class="mp-num" style="background:${color}">${k + 1}</span><span class="grow"><b>${esc(p.name)}</b><small>${esc(fromMin(it.start))} · ${esc(fmtDur(it.dur))} there</small></span></button></li>${leg(k + off)}`).join("")}
+        ${end ? `<li class="mp-stop"><span class="mp-num h">H</span><span class="grow"><b>${esc(end.name)}</b><small>Back by ${esc(fromMin(dayEnd(items)))}</small></span></li>` : ""}
+      </ol>
+      <div class="mp-foot">${allPts.length ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(start || null, allPts))}" target="_blank" rel="noopener">Open in Google Maps</a>` : ""}<button class="btn ghost sm" data-day-open-map="${view}">Open day</button></div>`;
+  }
+  panel.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => focusPlaceOnMap(b.dataset.focus)));
+  panel.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openPlace(b.dataset.open)));
+  panel.querySelector("[data-day-open-map]")?.addEventListener("click", (e) => openDay(+e.currentTarget.dataset.dayOpenMap));
+  $("mpToggle").onclick = () => { S.mapCollapsed = !S.mapCollapsed; renderMapPanel(); };
 }
 function fitTo(m, pts, trip) {
   if (pts.length > 1) m.fitBounds(pts, { padding: [36, 36], maxZoom: 15 });
@@ -547,6 +698,20 @@ function planCandidates(includeUndecided) {
 }
 const isOrg = () => !!S.data?.trip.isOrganizer;
 const orgName = () => S.data?.trip.organizer || "the organizer";
+const isOwner = () => !!S.data?.trip.isOwner;
+const canMoney = () => isOrg() || S.data?.trip.myRole === "money";
+const ROLE_INFO = {
+  owner: { label: "Organizer", desc: "Runs the trip. Can do everything, including deleting it." },
+  co: { label: "Co-organizer", desc: "Makes the plan, edits settings and places, and manages people. Can't delete the trip." },
+  money: { label: "Money keeper", desc: "Can fix or delete any expense and receipt, and keeps settle-ups on track." },
+  member: { label: "Member", desc: "Votes, adds places and expenses, and comments on days." },
+};
+const ROLE_ICON = {
+  co: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg>',
+  money: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 15h2"/></svg>',
+  member: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+};
+const roleOf = (n) => S.data?.members.find((m) => m.name === n)?.role || "member";
 const prefsNow = () => cleanPrefs(S.data?.trip.prefs);
 const MODE_LABEL = { drive: "Car or scooter", walk: "Walking", transit: "Public transport" };
 const MODE_ICON = { drive: I.route, walk: '<svg viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="2"/><path d="M10 21l2-6 3 3v3M8 12l3-4 3 2 2 3M11 8l-2 5"/></svg>', transit: '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/></svg>' };
@@ -665,7 +830,7 @@ function renderPlan() {
   const pr = prefsNow();
   document.querySelectorAll("#tab-plan .org-only").forEach((el) => (el.hidden = !isOrg()));
   $("planOrgNote").hidden = isOrg();
-  $("planOrgNote").textContent = `${orgName()} made this trip, so they set the stay and make the plan. You can vote on places, say who's coming each day and comment on days.`;
+  $("planOrgNote").textContent = `${orgName()} and any co-organizers set the stay and make the plan. You can vote on places, say who's coming each day and comment on days.`;
   const nights = Math.max(1, trip.days - 1);
   const segs = [];
   for (let n = 0; n < nights; n++) { const st = stayForNight(n, trip.base, pr); const last = segs[segs.length - 1]; if (last && st && last.st && last.st.lat === st.lat && last.st.lon === st.lon) last.to = n; else segs.push({ st, from: n, to: n }); }
@@ -780,7 +945,7 @@ function editStays() {
   const keyOf = (s) => (s ? `${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)}` : "");
   const rows = () => Array.from({ length: nights }, (_, n) => {
     const cur = keyOf(stayForNight(n, t.base, { stays: S._stayDraft }));
-    return `<li><span class="grow"><b>Night ${n + 1}</b><small>${esc(dayDate(n, { weekday: "short", day: "numeric", month: "short" }) || `after Day ${n + 1}`)}</small></span>
+    return `<li><span class="night-label"><b>Night ${n + 1}</b><small>${esc(dayDate(n, { weekday: "short", day: "numeric", month: "short" }) || `after Day ${n + 1}`)}</small></span>
       <select data-night="${n}">${[...opts].map(([k, s]) => `<option value="${esc(k)}" ${k === cur ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></li>`;
   }).join("");
   S._stayDraft = { ...pr.stays };
@@ -1294,7 +1459,7 @@ function expenseDetail(id) {
   const e = S.data.expenses.find((x) => x.id === id);
   if (!e) return;
   const isPay = e.kind === "payment";
-  const canEdit = isOrg() || e.created_by === S.me;
+  const canEdit = canMoney() || e.created_by === S.me;
   const rUrl = S.store.receiptUrl(S.tripId, e);
   const ocur = e.orig_currency || S.data.trip.currency;
   const items = e.split_mode === "items" && e.meta?.items?.length ? `<h3 class="list-title">Items</h3><ul class="items-view">${e.meta.items.map((it) =>
@@ -1598,9 +1763,9 @@ function renderGroup() {
     const added = places.filter((p) => p.added_by === n).length;
     const voted = votes.filter((v) => v.voter === n).length;
     const mem = members.find((m) => m.name === n);
-    const org = mem?.organizer;
-    const canManage = isOrg() && mem && !org && n !== S.me;
-    return `<li>${avatar(n, "sm")}<div class="grow"><b>${esc(n)}${n === S.me ? " (you)" : ""}</b><span>${added} added · ${voted} votes</span></div>${org ? `<span class="org-badge">Organizer</span>` : ""}${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
+    const role = mem?.organizer ? "owner" : mem?.role || "member";
+    const canManage = isOrg() && mem && role !== "owner" && n !== S.me;
+    return `<li>${avatar(n, "sm")}<div class="grow"><b class="name-line">${esc(n)}${n === S.me ? " (you)" : ""}${role !== "member" ? `<span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>` : ""}</b><span>${added} added · ${voted} votes</span></div>${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
   }).join("") + (trip.groupSize && names.size < trip.groupSize ? `<li><span class="avatar sm" style="background:#c9cdd1">+${trip.groupSize - names.size}</span><div><b>Still to join</b><span>Send them the link above</span></div></li>` : "");
 }
 function wirePeople() {
@@ -1611,27 +1776,52 @@ function wirePeople() {
   $("removedBox").querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => busy(b, async () => { await S.store.letBackIn(S.tripId, b.dataset.back); await reload(); toast("They can join again with the link."); })));
 }
 function manageMember(n) {
-  const owe = balances(S.data.expenses || []).get(n) || 0;
-  dialog(`<div class="exp-head">${avatar(n, "")}<div><h2 class="h1 dlg-title">${esc(n)}</h2><p class="hint" style="margin:0">In this trip</p></div></div>
-    <div style="margin-top:16px"><button class="opt" data-a="org">Make organizer<small class="opt-sub">They'll run the plan and settings. You stay in the trip.</small></button>
-    <button class="opt danger-opt" data-a="remove">Remove from trip<small class="opt-sub">Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></button></div>`,
-    (close) => document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = async () => {
-      close();
-      if (b.dataset.a === "org") {
-        if (!(await confirmBox(`${n} becomes the organizer of "${S.data.trip.name}". You won't be able to change the plan or settings unless they hand it back.`, "Make organizer", { title: "Hand over the trip?" }))) return;
-        await busy(null, async () => { await S.store.makeOrganizer(S.tripId, n); await reload(); toast(`${n} is now the organizer`); });
-      } else {
-        if (!(await confirmBox(`${n} is removed and can't open the trip again unless you let them back in.${owe ? ` They ${owe < 0 ? "still owe" : "are still owed"} ${money(Math.abs(owe))}; their expenses stay.` : ""}`, "Remove", { title: `Remove ${n}?`, danger: true }))) return;
-        await busy(null, async () => { await S.store.removeMember(S.tripId, n); await reload(); toast(`${n} was removed`); });
-      }
-    })));
+  const { places, votes, expenses } = S.data;
+  const mem = S.data.members.find((m) => m.name === n) || {};
+  const role = roleOf(n);
+  const owe = balances(expenses || []).get(n) || 0;
+  const added = places.filter((p) => p.added_by === n).length;
+  const voted = votes.filter((v) => v.voter === n).length;
+  const owner = isOwner();
+  const canRemove = role !== "co" || owner;
+  const signedIn = mem.signedIn !== false;
+  const roleRow = (r) => `<button class="role-opt ${role === r ? "on" : ""}" data-role="${r}" ${!signedIn && r !== "member" ? "disabled" : ""} aria-pressed="${role === r}">
+      <span class="role-ic r-${r}">${ROLE_ICON[r]}</span><span class="grow"><b>${ROLE_INFO[r].label}</b><small>${ROLE_INFO[r].desc}</small></span><span class="role-check" aria-hidden="true"></span></button>`;
+  dialog(`<div class="person-head">${avatar(n, "lg")}<div class="grow"><h2 class="h1 dlg-title">${esc(n)}</h2>
+      <span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>${mem.joined_at ? `<span class="joined">Joined ${esc(new Date(mem.joined_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }))}</span>` : ""}</div></div>
+    <div class="person-stats"><div><b>${added}</b><span>places added</span></div><div><b>${voted}</b><span>votes</span></div>
+      <div><b class="${owe > 0 ? "pos" : owe < 0 ? "neg" : ""}">${owe ? money(Math.abs(owe)) : "Settled"}</b><span>${owe > 0 ? "is owed" : owe < 0 ? "owes" : "money"}</span></div></div>
+    ${owner ? `<p class="person-label">Role</p><div class="role-list">${["member", "co", "money"].map(roleRow).join("")}</div>
+      ${!signedIn ? `<p class="hint">${esc(n)} hasn't signed in to this trip yet, so they can't get a role.</p>` : ""}` : ""}
+    <div class="person-actions">
+      ${owner && signedIn ? `<button class="person-act" data-a="org"><span class="grow"><b>Hand over the trip</b><small>Make ${esc(n)} the organizer. You stay on as co-organizer.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
+      ${canRemove ? `<button class="person-act danger" data-a="remove"><span class="grow"><b>Remove from trip</b><small>Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : `<p class="hint">Only ${esc(orgName())} can remove a co-organizer.</p>`}
+    </div>`,
+    (close) => {
+      document.querySelectorAll("#dialogBody [data-role]").forEach((b) => (b.onclick = async () => {
+        const r = b.dataset.role;
+        if (r === role) return;
+        close();
+        await busy(null, async () => { await S.store.setRole(S.tripId, n, r); await reload(); toast(r === "member" ? `${n} is a member now` : `${n} is now ${r === "co" ? "a co-organizer" : "the money keeper"}`); });
+      }));
+      document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = async () => {
+        close();
+        if (b.dataset.a === "org") {
+          if (!(await confirmBox(`${n} becomes the organizer of "${S.data.trip.name}". You stay on as a co-organizer, so you can still plan, but only ${n} can delete the trip or change roles.`, "Hand over", { title: "Hand over the trip?" }))) return;
+          await busy(null, async () => { await S.store.makeOrganizer(S.tripId, n); await reload(); toast(`${n} is now the organizer`); });
+        } else {
+          if (!(await confirmBox(`${n} is removed and can't open the trip again unless you let them back in.${owe ? ` They ${owe < 0 ? "still owe" : "are still owed"} ${money(Math.abs(owe))}; their expenses stay.` : ""}`, "Remove", { title: `Remove ${n}?`, danger: true }))) return;
+          await busy(null, async () => { await S.store.removeMember(S.tripId, n); await reload(); toast(`${n} was removed`); });
+        }
+      }));
+    });
 }
 function renderSettings() {
   const { trip } = S.data;
   $("settingsForm").querySelectorAll("input,select,button").forEach((el) => (el.disabled = !isOrg()));
   $("settingsForm").querySelector("button[type=submit]").hidden = !isOrg();
   $("settingsOrgNote").hidden = isOrg();
-  $("settingsOrgNote").textContent = `Only ${orgName()}, who made this trip, can change these.`;
+  $("settingsOrgNote").textContent = `Only ${orgName()}, who made this trip, and co-organizers can change these.`;
   $("meName").textContent = S.me || "";
   $("renameMe").hidden = authOn();
   $("signOutBtn").hidden = !authOn();
