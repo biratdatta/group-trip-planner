@@ -2088,6 +2088,14 @@ async function showSignIn() {
   document.title = `${APP}: plan a group trip together`;
   $("signinArt").innerHTML = sceneSvg("beach", "signin");
   landingDemo();
+  // The how-to video shows only once howto.mp4 is in the site
+  if (!showSignIn.checkedVideo) {
+    showSignIn.checkedVideo = true;
+    fetch("howto.mp4", { method: "HEAD" }).then((r) => {
+      const ok = r.ok && (r.headers.get("content-type") || "").includes("video");
+      $("watch").hidden = !ok; document.querySelector(".ld-watch-link").hidden = !ok;
+    }).catch(() => {});
+  }
   $("signin").querySelectorAll('a[href^="#"]').forEach((a) => (a.onclick = (e) => {
     const t = document.getElementById(a.getAttribute("href").slice(1));
     if (!t) return; e.preventDefault();
@@ -2095,6 +2103,14 @@ async function showSignIn() {
   }));
   const msg = $("signinMsg");
   msg.hidden = true;
+  const cta = $("signin").querySelector(".ld-nav-cta");
+  if (S.user || !authOn()) {
+    // Already signed in (or no sign-in): the buttons go to your trips instead.
+    for (const id of ["gsiBtn", "gsiBtn2"]) $(id).innerHTML = `<a class="ld-app-btn" href="#">${S.user ? "Go to my trips" : "Start planning"}</a>`;
+    cta.textContent = S.user ? "My trips" : "Open the app"; cta.setAttribute("href", "#");
+    return;
+  }
+  cta.textContent = "Sign in"; cta.setAttribute("href", "#start");
   try {
     await loadGsi();
     if (!gsiReady) {
@@ -2171,8 +2187,9 @@ async function signOut() {
 }
 
 function route() {
-  if (authOn() && !S.user) return showSignIn();
   const id = location.hash.replace(/^#/, "").toLowerCase();
+  // The public page: signed-out visitors, or anyone at #about.
+  if (id === "about" || (authOn() && !S.user)) return showSignIn();
   if (/^[a-z0-9]{6,12}$/.test(id)) openTrip(id);
   else showHome();
 }

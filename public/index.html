@@ -23,7 +23,7 @@
 <main id="signin" class="screen signin landing" hidden>
   <header class="ld-nav">
     <a class="ld-brand" href="#top" aria-label="Roamies home"><img src="logo.svg" alt="" width="34" height="34"><b>Roamies</b></a>
-    <nav class="ld-links" aria-label="On this page"><a href="#how">How it works</a><a href="#features">What you get</a><a href="#faq">Questions</a></nav>
+    <nav class="ld-links" aria-label="On this page"><a href="#how">How it works</a><a href="#watch" class="ld-watch-link" hidden>Watch</a><a href="#features">What you get</a><a href="#faq">Questions</a></nav>
     <a class="ld-nav-cta" href="#start">Sign in</a>
   </header>
 
@@ -55,6 +55,11 @@
       <li><span class="ld-step-n">3</span><b>The group votes</b><p>Yes or no on each place. You can see what's winning and who still hasn't voted.</p></li>
       <li><span class="ld-step-n">4</span><b>Get your days</b><p>Most-wanted places go first, grouped so you're not driving back and forth.</p></li>
     </ol>
+  </section>
+
+  <section class="ld-watch" id="watch" hidden>
+    <h2 class="ld-h2">See it in under a minute</h2>
+    <div class="ld-video"><video id="howtoVideo" controls playsinline preload="metadata"><source src="howto.mp4" type="video/mp4"></video></div>
   </section>
 
   <section class="ld-features" id="features">
@@ -153,7 +158,7 @@
   <div id="homeUser" class="home-user" hidden></div>
   <div class="home-hero" id="homeArt"></div>
   <h1 class="home-title">Plan a trip together</h1>
-  <p class="home-sub">Everyone adds places, the group votes, and you get a plan for each day.</p>
+  <p class="home-sub">Everyone adds places, the group votes, and you get a plan for each day. <a class="home-about" href="#about">See how it works</a></p>
 
   <div id="recent"></div>
  </div>
