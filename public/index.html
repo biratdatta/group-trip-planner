@@ -9,7 +9,6 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="Roamies">
-<meta name="claude:search" content="Roamies, a group trip planner. Friends create a trip for any destination, add places from a live map search, vote each place in or out, and get a day-by-day plan with the shortest drives. Soft mint cards with flat illustrations, orange buttons and a bottom tab bar, like a travel app.">
 <meta name="theme-color" content="#ffffff">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap">
@@ -128,7 +127,7 @@
       <div class="stay-ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg></div>
       <div class="grow"><small>Where you're staying</small><b id="baseName">Not set yet</b></div>
     </div>
-    <div class="search-row">
+    <div class="search-row org-only">
       <div class="search-wrap grow">
         <svg class="s-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="baseInput" class="pill-input" placeholder="Search your hotel or area" maxlength="120" autocomplete="off">
@@ -139,11 +138,31 @@
       </button>
     </div>
     <div id="stayChips" class="chips"></div>
-    <label class="switch"><input type="checkbox" id="inclUndecided"><span></span>Include undecided places</label>
-    <button id="buildPlan" class="btn orange big">Make the plan</button>
+    <label class="switch org-only"><input type="checkbox" id="inclUndecided"><span></span>Include undecided places</label>
+    <button id="buildPlan" class="btn orange big org-only">Make the plan</button>
+    <p id="planOrgNote" class="org-note" hidden></p>
     <p id="planMsg" class="msg" hidden></p>
     <div class="sec-head"><h2 class="h1">Days</h2></div>
     <div class="grid" id="planGrid"></div>
+  </section>
+
+  <!-- Money tab: split costs like Splitwise -->
+  <section id="tab-money" class="screen tab" hidden>
+    <header class="head">
+      <div class="head-title static"><small>Split costs</small><b>Money</b></div>
+      <button class="round" id="exportCsv" aria-label="Download expenses as a spreadsheet" title="Download as CSV">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      </button>
+    </header>
+    <div class="money-side">
+      <div class="money-sum" id="moneySum"></div>
+      <button id="addExpense" class="btn orange big"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 5v14M5 12h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>Add an expense</button>
+      <div id="settleBox"></div>
+    </div>
+    <div class="money-main">
+      <div class="sec-head"><h2 class="h1">Expenses</h2><span class="hint" id="expCount" style="margin:0"></span></div>
+      <div id="expList" class="exp-list"></div>
+    </div>
   </section>
 
   <!-- Group tab -->
@@ -162,6 +181,7 @@
   <section id="tab-settings" class="screen tab" hidden>
     <header class="head"><div class="head-title static"><small>This trip</small><b>Settings</b></div></header>
     <div class="card-soft">
+      <p id="settingsOrgNote" class="org-note" hidden></p>
       <form id="settingsForm" autocomplete="off">
         <label>Trip name <input id="sName" maxlength="80"></label>
         <div class="row3">
@@ -169,6 +189,16 @@
           <label>People <input id="sPeople" type="number" min="1" max="200"></label>
           <label>Start date <input id="sStart" type="date"></label>
         </div>
+        <label>Currency for expenses
+          <select id="sCurrency">
+            <option value="INR">₹ Indian rupee (INR)</option><option value="USD">$ US dollar (USD)</option><option value="EUR">€ Euro (EUR)</option>
+            <option value="GBP">£ British pound (GBP)</option><option value="AED">AED UAE dirham</option><option value="SGD">S$ Singapore dollar (SGD)</option>
+            <option value="THB">฿ Thai baht (THB)</option><option value="IDR">Rp Indonesian rupiah (IDR)</option><option value="LKR">Rs Sri Lankan rupee (LKR)</option>
+            <option value="NPR">Rs Nepalese rupee (NPR)</option><option value="MYR">RM Malaysian ringgit (MYR)</option><option value="VND">₫ Vietnamese dong (VND)</option>
+            <option value="JPY">¥ Japanese yen (JPY)</option><option value="AUD">A$ Australian dollar (AUD)</option><option value="CAD">C$ Canadian dollar (CAD)</option>
+            <option value="CHF">CHF Swiss franc</option>
+          </select>
+        </label>
         <button class="btn orange" type="submit">Save changes</button>
       </form>
     </div>
@@ -191,6 +221,7 @@
     <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 5l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
     <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Plan</button>
+    <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
     <button data-tab="group"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="2"/><circle cx="17" cy="7" r="2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>People</button>
     <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5l2 2.6 3.2-.6.9 3.1 3 1.4-1.2 3 1.2 3-3 1.4-.9 3.1-3.2-.6-2 2.6-2-2.6-3.2.6-.9-3.1-3-1.4 1.2-3-1.2-3 3-1.4.9-3.1 3.2.6z"/></svg>Settings</button>
   </nav>
@@ -210,6 +241,5 @@
 
 <script src="vendor/leaflet.js"></script>
 <script type="module" src="js/app.js"></script>
-<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#createForm input,#settingsForm input').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
 </html>

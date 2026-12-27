@@ -23,5 +23,10 @@
   "routes": [{ "pattern": "roamies.biratdatta.tech", "custom_domain": true }],
   // Keep the workers.dev link on as well (Wrangler turns it off when routes are set).
   "workers_dev": true,
+  // Limits per signed-in person (writes) and per IP address (sign-ins), per Cloudflare location.
+  "ratelimits": [
+    { "name": "WRITE_LIMITER", "namespace_id": "48211", "simple": { "limit": 120, "period": 60 } },
+    { "name": "AUTH_LIMITER", "namespace_id": "48212", "simple": { "limit": 20, "period": 60 } }
+  ],
   "observability": { "enabled": true }
 }

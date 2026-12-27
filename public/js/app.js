@@ -6,6 +6,7 @@ import {
 } from "./providers.js";
 import { planDays, orderDay, haversineKm, estimateDrive, matrixFromPoints, tally } from "./planner.js";
 import { sceneSvg } from "./art.js";
+import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv } from "./money.js";
 
 const APP = "Roamies";
 const L = window.L;
@@ -230,6 +231,7 @@ function render() {
   renderHome();
   renderPlan();
   renderGroup();
+  renderMoney();
   renderSettings();
   drawBigMap(false);
   if (S.page?.type === "place") { if (placeById(S.page.id)) renderPlacePage(S.page.id, true); else closePage(); }
@@ -438,7 +440,7 @@ function renderPlacePage(id, refresh) {
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
     ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
     <div id="pIdeasBox"></div>
-    <button class="remove" id="pDel">Remove from the list</button>`;
+    ${isOrg() || (p.added_by && p.added_by === S.me) ? `<button class="remove" id="pDel">Remove from the list</button>` : ""}`;
 
   // mini map: keep the same map element across refreshes
   const slot = $("placeMapSlot");
@@ -456,7 +458,7 @@ function renderPlacePage(id, refresh) {
   $("pYes").onclick = () => castVote(p.id, 1);
   $("pNo").onclick = () => castVote(p.id, -1);
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
-  $("pDel").onclick = async () => {
+  if ($("pDel")) $("pDel").onclick = async () => {
     if (!(await confirmBox(`${p.name} and its votes are removed for everyone.`, "Remove place", { title: "Remove this place?", danger: true }))) return;
     await busy(null, async () => { await S.store.deletePlace(S.tripId, p.id); closePage(); await reload(); toast("Removed"); });
   };
@@ -524,16 +526,21 @@ function planCandidates(includeUndecided) {
     return p.category !== "stay" && (s === "in" || (includeUndecided && s === "undecided"));
   });
 }
+const isOrg = () => !!S.data?.trip.isOrganizer;
+const orgName = () => S.data?.trip.organizer || "the organizer";
 function renderPlan() {
   const { trip, places } = S.data;
+  document.querySelectorAll("#tab-plan .org-only").forEach((el) => (el.hidden = !isOrg()));
+  $("planOrgNote").hidden = isOrg();
+  $("planOrgNote").textContent = `${orgName()} made this trip, so they set the stay and make the plan. You can add places and vote to shape it.`;
   $("baseName").textContent = trip.base ? trip.base.name : "Not set yet";
   const stays = places.filter((p) => p.category === "stay");
   $("stayChips").innerHTML = stays.map((s) => `<button class="chip" data-stay="${esc(s.id)}">Stay at ${esc(s.name)}</button>`).join("");
-  $("stayChips").hidden = !stays.length;
+  $("stayChips").hidden = !stays.length || !isOrg();
   $("inclUndecided").checked = !!trip.plan?.includeUndecided;
   const plan = trip.plan;
   if (!plan) {
-    $("planGrid").innerHTML = `<div class="empty-state"><b>No plan yet</b>Vote on places, then tap Make the plan. It splits the places that are in across ${trip.days} day${trip.days > 1 ? "s" : ""} by area and orders each day for the shortest drive.</div>`;
+    $("planGrid").innerHTML = `<div class="empty-state"><b>No plan yet</b>${isOrg() ? "Vote on places, then tap Make the plan." : `Vote on places. ${esc(orgName())} will make the plan.`} It splits the places that are in across ${trip.days} day${trip.days > 1 ? "s" : ""} by area and orders each day for the shortest drive.</div>`;
     return;
   }
   const byId = new Map(places.map((p) => [p.id, p]));
@@ -543,7 +550,7 @@ function renderPlan() {
   const stale = fresh.length || gone || plan.days.length !== trip.days;
   $("planMsg").hidden = !stale;
   $("planMsg").className = "msg";
-  if (stale) $("planMsg").textContent = `${fresh.length ? `${fresh.length} new place${fresh.length > 1 ? "s are" : " is"} in since this plan. ` : ""}${gone ? "Some planned places were removed. " : ""}${plan.days.length !== trip.days ? "The number of days changed. " : ""}Tap Make the plan to update it.`;
+  if (stale) $("planMsg").textContent = `${fresh.length ? `${fresh.length} new place${fresh.length > 1 ? "s are" : " is"} in since this plan. ` : ""}${gone ? "Some planned places were removed. " : ""}${plan.days.length !== trip.days ? "The number of days changed. " : ""}${isOrg() ? "Tap Make the plan to update it." : `${orgName()} can update it.`}`;
   $("planGrid").innerHTML = plan.days.map((d, di) => {
     const stops = d.stops.map((id) => byId.get(id)).filter(Boolean);
     const lead = stops[0];
@@ -663,7 +670,7 @@ function renderDayPage(di, refresh) {
       <span class="num" style="background:${color}">${i + 1}</span>
       <div class="mini-art">${sceneSvg(s.category, s.id)}</div>
       <button class="nm" data-place="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(CATEGORIES[s.category] || "Place")}</small></button>
-      <label class="move"><span>Move to</span><select data-move="${esc(s.id)}" aria-label="Move ${esc(s.name)} to another day">${plan.days.map((_, j) => `<option value="${j}" ${j === di ? "selected" : ""}>Day ${j + 1}</option>`).join("")}</select></label>
+      ${!isOrg() ? "" : `<label class="move"><span>Move to</span><select data-move="${esc(s.id)}" aria-label="Move ${esc(s.name)} to another day">${plan.days.map((_, j) => `<option value="${j}" ${j === di ? "selected" : ""}>Day ${j + 1}</option>`).join("")}</select></label>`}
     </li>`).join("")}</ol>
     ${link ? `<a class="btn orange big maps-btn" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}`;
   $("pageBody").querySelectorAll("[data-place]").forEach((el) => (el.onclick = () => openPlace(el.dataset.place)));
@@ -671,6 +678,224 @@ function renderDayPage(di, refresh) {
     await moveStop(sel.dataset.move, +sel.value);
     if (S.page?.type === "day") { $("pageHero").innerHTML = ""; renderDayPage(di, false); }
   }));
+}
+
+// ---- money tab: split costs like Splitwise ----------------------------------------------------
+const EXP_ICON = {
+  food: '<path d="M7 3v8M5 3v4a2 2 0 0 0 4 0V3M7 11v10M17 3c-2.2 1.6-2.2 6.4 0 8v10"/>',
+  stay: '<path d="M3 18.5V10M3 14.5h18v4M21 14.5V12a2 2 0 0 0-2-2h-7v4.5M7 12.2a1.6 1.6 0 1 0 0-.01"/>',
+  travel: '<path d="M5 16h14l-1.6-5.4A2 2 0 0 0 15.5 9h-7a2 2 0 0 0-1.9 1.6zM5 16v3M19 16v3"/><circle cx="8" cy="16" r=".6"/><circle cx="16" cy="16" r=".6"/>',
+  fun: '<path d="M12 3.5l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z"/>',
+  shopping: '<path d="M6 8h12l-1 12H7zM9 8V6.5a3 3 0 0 1 6 0V8"/>',
+  other: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  payment: '<path d="M4 9h15l-3.5-3.5M20 15H5l3.5 3.5"/>',
+};
+const EXP_COLOR = { food: "#e8772e", stay: "#2b8a9a", travel: "#4a6fd1", fun: "#8e5bb5", shopping: "#c9574a", other: "#6c7177", payment: "#2f9e5b" };
+const expIcon = (cat) => `<span class="exp-ic" style="--c:${EXP_COLOR[cat] || EXP_COLOR.other}"><svg viewBox="0 0 24 24">${EXP_ICON[cat] || EXP_ICON.other}</svg></span>`;
+const money = (c) => fmtMoney(c, S.data?.trip.currency || "INR");
+const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+function moneyPeople() {
+  const { members, expenses = [] } = S.data;
+  const names = new Set(members.map((m) => m.name));
+  for (const e of expenses) { names.add(e.paid_by); e.split.forEach((x) => names.add(x.name)); }
+  return [...names];
+}
+const fmtDay = (iso) => {
+  if (!iso) return "No date";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+};
+
+function renderMoney() {
+  const { expenses = [] } = S.data;
+  const bal = balances(expenses);
+  const real = expenses.filter((e) => e.kind !== "payment");
+  const total = real.reduce((a, e) => a + e.amount, 0);
+  const mine = bal.get(S.me) || 0;
+  const myCost = myShare(expenses, S.me);
+  $("moneySum").innerHTML = `
+    <div class="sum-grid"><div><small>Trip total</small><b>${money(total)}</b></div><div><small>Your share</small><b>${money(myCost)}</b></div></div>
+    <div class="my-bal ${mine > 0 ? "pos" : mine < 0 ? "neg" : "zero"}">${
+      !expenses.length ? "Add what you spend and Roamies works out who owes whom."
+      : mine > 0 ? `You get back <b>${money(mine)}</b>` : mine < 0 ? `You owe <b>${money(-mine)}</b>` : "You're all settled up"}</div>`;
+
+  const pays = settleUp(bal);
+  const people = moneyPeople();
+  $("settleBox").innerHTML = !expenses.length ? "" : `
+    <div class="sec-head"><h2 class="h1">Settle up</h2></div>
+    ${pays.length ? `<ul class="settle">${pays.map((p, i) => `<li style="--i:${i}">
+        <div class="duo-av">${avatar(p.from, "sm")}<svg viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></svg>${avatar(p.to, "sm")}</div>
+        <div class="grow"><b>${esc(p.from === S.me ? "You" : p.from)} pay${p.from === S.me ? "" : "s"} ${esc(p.to === S.me ? "you" : p.to)}</b><span>${money(p.amount)}</span></div>
+        <button class="btn ghost" data-settle="${i}">Record</button></li>`).join("")}</ul>`
+      : `<div class="empty-state slim"><b>Everyone's settled up</b>No one owes anything.</div>`}
+    <div class="sec-head"><h2 class="h1">Balances</h2></div>
+    <ul class="bals">${people.map((n) => { const v = bal.get(n) || 0; return `<li>${avatar(n, "sm")}<b class="grow">${esc(n)}${n === S.me ? " (you)" : ""}</b>
+      <span class="${v > 0 ? "pos" : v < 0 ? "neg" : "zero"}">${v > 0 ? `gets back ${money(v)}` : v < 0 ? `owes ${money(-v)}` : "settled"}</span></li>`; }).join("")}</ul>`;
+  $("settleBox").querySelectorAll("[data-settle]").forEach((b) => (b.onclick = () => recordPayment(pays[+b.dataset.settle])));
+
+  $("expCount").textContent = expenses.length ? `${real.length} expense${real.length === 1 ? "" : "s"}` : "";
+  if (!expenses.length) {
+    $("expList").innerHTML = `<div class="empty-state"><b>No expenses yet</b>Tap Add an expense for the villa, the scooters, dinner, anything the group shares.</div>`;
+    return;
+  }
+  const groups = new Map();
+  for (const e of expenses) { const k = e.spent_on || (e.created_at || "").slice(0, 10); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+  let i = 0;
+  $("expList").innerHTML = [...groups].map(([day, list]) => `<h3 class="exp-day">${esc(fmtDay(day))}</h3>` + list.map((e) => {
+    const share = e.split.find((x) => x.name === S.me)?.share || 0;
+    let rel;
+    if (e.kind === "payment") rel = `<span class="zero">payment</span>`;
+    else if (e.paid_by === S.me) rel = e.amount - share > 0 ? `<span class="pos">you lent ${money(e.amount - share)}</span>` : `<span class="zero">just you</span>`;
+    else rel = share ? `<span class="neg">you owe ${money(share)}</span>` : `<span class="zero">not involved</span>`;
+    const who = e.kind === "payment" ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}` : `${esc(e.paid_by === S.me ? "You" : e.paid_by)} paid ${money(e.amount)}`;
+    return `<button class="exp-row" data-exp="${esc(e.id)}" style="--i:${Math.min(i++, 12)}">${expIcon(e.kind === "payment" ? "payment" : e.category)}
+      <div class="grow"><b>${esc(e.kind === "payment" ? "Payment" : e.description)}</b><span>${who}</span></div>
+      <div class="exp-amt"><b>${money(e.amount)}</b>${rel}</div></button>`;
+  }).join("")).join("");
+  $("expList").querySelectorAll("[data-exp]").forEach((b) => (b.onclick = () => expenseDetail(b.dataset.exp)));
+}
+
+async function recordPayment(p) {
+  const ok = await confirmBox(`${p.from} paid ${p.to} ${money(p.amount)}? This marks the debt as paid for everyone.`, "Record payment", { title: "Record a payment" });
+  if (!ok) return;
+  await busy(null, async () => {
+    await S.store.addExpense(S.tripId, { kind: "payment", description: "Payment", amount: p.amount, paidBy: p.from, split: [{ name: p.to, share: p.amount }], spentOn: todayISO(), by: S.me });
+    await reload();
+    toast("Payment recorded");
+  });
+}
+
+function expenseDetail(id) {
+  const e = S.data.expenses.find((x) => x.id === id);
+  if (!e) return;
+  const isPay = e.kind === "payment";
+  dialog(`<div class="exp-head">${expIcon(isPay ? "payment" : e.category)}<div><h2 class="h1 dlg-title">${esc(isPay ? "Payment" : e.description)}</h2>
+      <p class="hint" style="margin:0">${esc(fmtDay(e.spent_on))}${!isPay ? ` · ${esc(EXPENSE_CATS[e.category] || "Other")}` : ""}${e.created_by ? ` · added by ${esc(e.created_by)}` : ""}</p></div></div>
+    <p class="exp-big">${money(e.amount)}</p>
+    <p class="dlg-text">${isPay ? `${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}.` : `Paid by <b>${esc(e.paid_by)}</b>, split between ${e.split.length} ${e.split.length === 1 ? "person" : "people"}:`}</p>
+    ${isPay ? "" : `<ul class="bals">${e.split.map((x) => `<li>${avatar(x.name, "sm")}<b class="grow">${esc(x.name)}</b><span>${money(x.share)}</span></li>`).join("")}</ul>`}
+    ${isOrg() || e.created_by === S.me ? `<div class="danger-row" style="margin-top:16px">${isPay ? "" : `<button class="btn ghost" id="eEdit">Edit</button>`}<button class="btn danger" id="eDel">Delete</button></div>`
+      : `<p class="hint" style="margin-top:14px">Only ${esc(e.created_by || "the person who added it")} or ${esc(orgName())} can change this.</p>`}`,
+    (close) => {
+      $("eEdit")?.addEventListener("click", () => { close(); expenseForm(e); });
+      if ($("eDel")) $("eDel").onclick = async () => {
+        close();
+        if (!(await confirmBox(`${isPay ? "This payment" : `"${e.description}"`} is removed for everyone and balances update.`, "Delete", { title: isPay ? "Delete this payment?" : "Delete this expense?", danger: true }))) return;
+        await busy(null, async () => { await S.store.deleteExpense(S.tripId, e.id); await reload(); toast("Deleted"); });
+      };
+    });
+}
+
+function expenseForm(existing) {
+  const cur = S.data.trip.currency || "INR";
+  let people = moneyPeople();
+  const st = {
+    mode: "equal",
+    cat: existing?.category || "food",
+    picked: new Set(existing ? existing.split.map((x) => x.name) : S.data.members.map((m) => m.name)),
+    exact: new Map(existing ? existing.split.map((x) => [x.name, (x.share / 100).toString()]) : []),
+  };
+  if (existing) {
+    const eq = splitEqual(existing.amount, existing.split.map((x) => x.name));
+    const same = eq.every((x, k) => x.share === existing.split[k].share);
+    if (!same) st.mode = "exact";
+  }
+  const sym = (() => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).formatToParts(0).find((p) => p.type === "currency").value; } catch { return cur; } })();
+  dialog(`<h2 class="h1 dlg-title">${existing ? "Edit expense" : "Add an expense"}</h2>
+    <form id="expForm" class="exp-form" autocomplete="off" novalidate>
+      <label>What was it for? <input id="fDesc" maxlength="120" placeholder="Dinner at the shack" value="${esc(existing?.description || "")}"></label>
+      <div class="row2">
+        <label>Amount <div class="amt-wrap"><span>${esc(sym)}</span><input id="fAmt" inputmode="decimal" placeholder="0" value="${existing ? (existing.amount / 100).toString() : ""}"></div></label>
+        <label>Date <input id="fDate" type="date" value="${esc(existing?.spent_on || todayISO())}"></label>
+      </div>
+      <label>Paid by <select id="fPaid">${people.map((n) => `<option ${n === (existing?.paid_by || S.me) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <div class="fl">Category</div>
+      <div class="chips cat-chips" id="fCats">${Object.entries(EXPENSE_CATS).map(([k, v]) => `<button type="button" class="chip ${k === st.cat ? "on" : ""}" data-c="${k}">${v}</button>`).join("")}</div>
+      <div class="fl split-head"><span>Split</span>
+        <div class="seg" id="fMode"><button type="button" data-m="equal">Equally</button><button type="button" data-m="exact">Exact amounts</button></div></div>
+      <ul class="split-list" id="fSplit"></ul>
+      <div class="add-person"><input id="fNew" maxlength="40" placeholder="Add someone not on Roamies"><button type="button" class="btn ghost" id="fNewBtn">Add</button></div>
+      <p class="split-note" id="fNote"></p>
+      <p class="msg" id="fErr" hidden></p>
+      <button class="btn orange big" type="submit">${existing ? "Save changes" : "Add expense"}</button>
+    </form>`, (close) => {
+    $("dialog").onclick = null; // don't lose a half-filled form on a stray tap
+    const amt = () => toCents($("fAmt").value) || 0;
+    const draw = () => {
+      $("fMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === st.mode));
+      const total = amt();
+      if (st.mode === "equal") {
+        const names = people.filter((n) => st.picked.has(n));
+        const shares = new Map(splitEqual(total, names).map((x) => [x.name, x.share]));
+        $("fSplit").innerHTML = people.map((n) => `<li><label class="pick"><input type="checkbox" data-p="${esc(n)}" ${st.picked.has(n) ? "checked" : ""}><span class="box"></span>${avatar(n, "sm")}<b>${esc(n)}</b></label><span class="sh">${st.picked.has(n) && total ? money(shares.get(n)) : ""}</span></li>`).join("");
+        $("fNote").textContent = names.length ? (total ? `${money(total)} split between ${names.length}` : "") : "Pick at least one person.";
+      } else {
+        $("fSplit").innerHTML = people.map((n) => `<li><span class="pick">${avatar(n, "sm")}<b>${esc(n)}</b></span><div class="amt-wrap sm"><span>${esc(sym)}</span><input inputmode="decimal" data-x="${esc(n)}" placeholder="0" value="${esc(st.exact.get(n) || "")}"></div></li>`).join("");
+        noteExact();
+      }
+      $("fSplit").querySelectorAll("[data-p]").forEach((c) => (c.onchange = () => { c.checked ? st.picked.add(c.dataset.p) : st.picked.delete(c.dataset.p); draw(); }));
+      $("fSplit").querySelectorAll("[data-x]").forEach((inp) => (inp.oninput = () => { st.exact.set(inp.dataset.x, inp.value); noteExact(); }));
+    };
+    const exactSum = () => [...st.exact.values()].reduce((a, v) => a + (toCents(v) || 0), 0);
+    const noteExact = () => {
+      const left = amt() - exactSum();
+      const n = $("fNote");
+      n.textContent = !amt() ? "Enter the total first." : left === 0 ? "Adds up to the total." : left > 0 ? `${money(left)} left to assign` : `${money(-left)} too much`;
+      n.className = "split-note " + (amt() && left === 0 ? "ok" : amt() ? "warn" : "");
+    };
+    $("fAmt").oninput = () => (st.mode === "equal" ? draw() : noteExact());
+    $("fCats").onclick = (ev) => { const b = ev.target.closest("[data-c]"); if (!b) return; st.cat = b.dataset.c; $("fCats").querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === b)); };
+    $("fMode").onclick = (ev) => { const b = ev.target.closest("[data-m]"); if (b) { st.mode = b.dataset.m; draw(); } };
+    const addPerson = () => {
+      const n = $("fNew").value.trim().slice(0, 40);
+      if (!n) return;
+      if (!people.includes(n)) { people = [...people, n]; $("fPaid").insertAdjacentHTML("beforeend", `<option>${esc(n)}</option>`); }
+      st.picked.add(n); $("fNew").value = ""; draw();
+    };
+    $("fNewBtn").onclick = addPerson;
+    $("fNew").onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addPerson(); } };
+    draw();
+    setTimeout(() => (existing ? null : $("fDesc").focus()), 60);
+
+    $("expForm").onsubmit = (ev) => {
+      ev.preventDefault();
+      const err = (m) => { $("fErr").textContent = m; $("fErr").hidden = false; };
+      const description = $("fDesc").value.trim();
+      const total = amt();
+      if (!description) return err("Add what it was for.");
+      if (!total) return err("Enter an amount above zero.");
+      let split;
+      if (st.mode === "equal") {
+        const names = people.filter((n) => st.picked.has(n));
+        if (!names.length) return err("Pick who it's split between.");
+        split = splitEqual(total, names);
+      } else {
+        split = people.map((n) => ({ name: n, share: toCents(st.exact.get(n)) || 0 })).filter((x) => x.share > 0);
+        const sum = split.reduce((a, x) => a + x.share, 0);
+        if (!split.length) return err("Enter how much each person owes.");
+        if (sum !== total) return err(`The amounts add up to ${money(sum)}, not ${money(total)}.`);
+      }
+      const body = { kind: "expense", description, amount: total, paidBy: $("fPaid").value, split, category: st.cat, spentOn: $("fDate").value || null, by: S.me };
+      busy(ev.submitter, async () => {
+        if (existing) await S.store.updateExpense(S.tripId, existing.id, body);
+        else await S.store.addExpense(S.tripId, body);
+        close();
+        await reload();
+        toast(existing ? "Expense updated" : `Added ${description}`);
+      });
+    };
+  });
+}
+
+function exportCsv() {
+  const { trip, expenses = [] } = S.data;
+  if (!expenses.length) return toast("No expenses to download yet.");
+  const blob = new Blob(["\ufeff" + expensesCsv(expenses, trip.currency || "INR")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${trip.name.replace(/[^\w\- ]+/g, "").trim() || "trip"} expenses.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 // ---- people & settings ----------------------------------------------------------------------------
@@ -684,11 +909,16 @@ function renderGroup() {
   $("memberList").innerHTML = [...names].map((n) => {
     const added = places.filter((p) => p.added_by === n).length;
     const voted = votes.filter((v) => v.voter === n).length;
-    return `<li>${avatar(n, "sm")}<div><b>${esc(n)}${n === S.me ? " (you)" : ""}</b><span>${added} added · ${voted} votes</span></div></li>`;
+    const org = members.find((m) => m.name === n)?.organizer;
+    return `<li>${avatar(n, "sm")}<div class="grow"><b>${esc(n)}${n === S.me ? " (you)" : ""}</b><span>${added} added · ${voted} votes</span></div>${org ? `<span class="org-badge">Organizer</span>` : ""}</li>`;
   }).join("") + (trip.groupSize && names.size < trip.groupSize ? `<li><span class="avatar sm" style="background:#c9cdd1">+${trip.groupSize - names.size}</span><div><b>Still to join</b><span>Send them the link above</span></div></li>` : "");
 }
 function renderSettings() {
   const { trip } = S.data;
+  $("settingsForm").querySelectorAll("input,select,button").forEach((el) => (el.disabled = !isOrg()));
+  $("settingsForm").querySelector("button[type=submit]").hidden = !isOrg();
+  $("settingsOrgNote").hidden = isOrg();
+  $("settingsOrgNote").textContent = `Only ${orgName()}, who made this trip, can change these.`;
   $("meName").textContent = S.me || "";
   $("renameMe").hidden = authOn();
   $("signOutBtn").hidden = !authOn();
@@ -697,6 +927,7 @@ function renderSettings() {
     ? "Leaving removes you and your votes. Deleting removes the trip, its places, votes and plan for everyone."
     : "Leaving removes you and your votes from this trip. Only the person who made it can delete it.";
   if (document.activeElement?.closest?.("#settingsForm")) return;
+  $("sCurrency").value = trip.currency || "INR";
   $("sName").value = trip.name; $("sDays").value = trip.days; $("sPeople").value = trip.groupSize || ""; $("sStart").value = trip.startDate || "";
 }
 async function share() {
@@ -822,7 +1053,7 @@ function wireHome() {
 function setTab(tab, first) {
   S.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
-  for (const t of ["home", "map", "plan", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  for (const t of ["home", "map", "plan", "money", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
   const el = $(`tab-${tab}`);
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
   clearTimeout(setTab.t); setTab.t = setTimeout(() => el.classList.remove("enter"), 900);
@@ -875,7 +1106,7 @@ function wireTrip() {
     busy(e.submitter, async () => {
       await S.store.updateTrip(S.tripId, {
         name: $("sName").value.trim() || S.data.trip.name, days: +$("sDays").value || S.data.trip.days,
-        groupSize: +$("sPeople").value || null, startDate: $("sStart").value || null,
+        groupSize: +$("sPeople").value || null, startDate: $("sStart").value || null, currency: $("sCurrency").value,
       });
       document.activeElement?.blur();
       await reload();
@@ -884,7 +1115,15 @@ function wireTrip() {
   };
   $("signOutBtn").onclick = signOut;
   $("deleteTrip").onclick = async () => { const t = S.data.trip; if (await deleteTripFlow(t.id, t.name)) location.hash = ""; };
-  $("leaveTrip").onclick = async () => { const t = S.data.trip; if (await leaveTripFlow(t.id, t.name, S.me)) location.hash = ""; };
+  $("leaveTrip").onclick = async () => {
+    const t = S.data.trip;
+    const owe = balances(S.data.expenses || []).get(S.me) || 0;
+    if (owe && !(await confirmBox(owe < 0 ? `You still owe ${money(-owe)} on this trip. Your expenses stay after you leave, so settle up first if you can.`
+      : `You're still owed ${money(owe)} on this trip. Your expenses stay after you leave.`, "Leave anyway", { title: "Money isn't settled" }))) return;
+    if (await leaveTripFlow(t.id, t.name, S.me)) location.hash = "";
+  };
+  $("addExpense").onclick = () => expenseForm(null);
+  $("exportCsv").onclick = exportCsv;
   $("renameMe").onclick = async () => {
     const n = await askName([]);
     if (!n || n === S.me) return;

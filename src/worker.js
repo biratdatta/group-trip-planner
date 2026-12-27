@@ -43,6 +43,20 @@ const SCHEMA = [
      name TEXT NOT NULL,
      joined_at TEXT NOT NULL,
      PRIMARY KEY (trip_id, name))`,
+  `CREATE TABLE IF NOT EXISTS expenses (
+     id TEXT PRIMARY KEY,
+     trip_id TEXT NOT NULL,
+     kind TEXT NOT NULL DEFAULT 'expense',
+     description TEXT NOT NULL,
+     amount INTEGER NOT NULL,
+     paid_by TEXT NOT NULL,
+     split_json TEXT NOT NULL,
+     category TEXT,
+     spent_on TEXT,
+     created_by TEXT,
+     created_at TEXT NOT NULL,
+     updated_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS expenses_trip ON expenses(trip_id)`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
@@ -55,6 +69,7 @@ const UPGRADES = [
   "ALTER TABLE members ADD COLUMN user_id TEXT",
   "ALTER TABLE members ADD COLUMN picture TEXT",
   "ALTER TABLE trips ADD COLUMN owner_id TEXT",
+  "ALTER TABLE trips ADD COLUMN currency TEXT",
 ];
 
 let schemaReady = false;
@@ -70,8 +85,13 @@ async function ensureSchema(db) {
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
+// Cloudflare rate limiting; if the binding isn't there (older config) requests pass.
+async function allowed(limiter, key) {
+  if (!limiter) return true;
+  try { return (await limiter.limit({ key })).success; } catch { return true; }
+}
 const bad = (msg, status = 400) => json({ error: msg }, status);
 
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -90,6 +110,32 @@ const int = (v, min, max, dflt) => {
   const n = Math.round(Number(v));
   return Number.isFinite(n) && n >= min && n <= max ? n : dflt;
 };
+const EXPENSE_CATS = new Set(["food", "stay", "travel", "fun", "shopping", "other"]);
+// Checks an expense or a settle-up payment. Amounts are whole cents and the split must add up exactly.
+function cleanExpense(b) {
+  if (!b || typeof b !== "object") return { error: "Expense is not valid" };
+  const kind = b.kind === "payment" ? "payment" : "expense";
+  const amount = Math.round(Number(b.amount));
+  if (!Number.isFinite(amount) || amount < 1 || amount > 10_000_000_000) return { error: "Enter an amount above zero" };
+  const paidBy = text(b.paidBy, 40);
+  if (!paidBy) return { error: "Say who paid" };
+  if (!Array.isArray(b.split) || !b.split.length || b.split.length > 60) return { error: "Pick who it's split between" };
+  const split = [], seen = new Set();
+  for (const x of b.split) {
+    const name = text(x?.name, 40), share = Math.round(Number(x?.share));
+    if (!name || seen.has(name) || !Number.isFinite(share) || share < 0) return { error: "Split is not valid" };
+    seen.add(name);
+    if (share > 0) split.push({ name, share });
+  }
+  if (!split.length) return { error: "Pick who it's split between" };
+  if (split.reduce((a, x) => a + x.share, 0) !== amount) return { error: "The split doesn't add up to the total" };
+  const description = text(b.description, 120) || (kind === "payment" ? "Payment" : "");
+  if (!description) return { error: "Add a description" };
+  const spentOn = /^\d{4}-\d{2}-\d{2}$/.test(b.spentOn || "") ? b.spentOn : null;
+  const category = kind === "payment" ? null : EXPENSE_CATS.has(b.category) ? b.category : "other";
+  return { kind, amount, paidBy, split, description, spentOn, category };
+}
+
 const CATEGORIES = new Set(["food", "sight", "beach", "nature", "nightlife", "shopping", "stay", "other"]);
 
 function cleanBase(b) {
@@ -123,11 +169,14 @@ function cleanPlan(p, days) {
 async function readTrip(db, id, user = null, authOn = false) {
   const trip = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
   if (!trip) return null;
-  const [places, votes, members] = await db.batch([
+  const [places, votes, members, expenses, org] = await db.batch([
     db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
     db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
     db.prepare("SELECT name, joined_at, picture FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
+    db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
+    db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(id, trip.owner_id || ""),
   ]);
+  const organizer = org.results[0];
   return {
     trip: {
       id: trip.id,
@@ -141,20 +190,23 @@ async function readTrip(db, id, user = null, authOn = false) {
       base: trip.base_json ? JSON.parse(trip.base_json) : null,
       plan: trip.plan_json ? JSON.parse(trip.plan_json) : null,
       version: trip.version,
+      currency: trip.currency || "INR",
       // Who may delete it: the creator. Trips made before sign-in existed have no owner, so any member may.
       canDelete: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
+      // The organizer (creator) runs the plan and settings. Trips with no owner let anyone do it.
+      isOrganizer: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
+      organizer: trip.owner_id ? (organizer?.name || null) : null,
     },
     places: places.results,
     votes: votes.results,
-    members: members.results,
+    members: members.results.map((m) => ({ ...m, organizer: !!organizer && m.name === organizer.name })),
+    expenses: expenses.results.map(({ split_json, ...e }) => ({ ...e, split: JSON.parse(split_json) })),
   };
 }
 
 const bump = (db, id) => db.prepare("UPDATE trips SET version = version + 1 WHERE id = ?").bind(id);
 
-async function tripExists(db, id) {
-  return !!(await db.prepare("SELECT 1 FROM trips WHERE id = ?").bind(id).first());
-}
+
 
 // ---- optional Google Places ratings/photos (only if a key is set) -----------
 async function googleLookup(env, url) {
@@ -239,6 +291,10 @@ async function handleApi(request, env) {
   if (parts[0] === "health") return json({ ok: true, google: !!env.GOOGLE_PLACES_KEY, auth: authOn ? { google: env.GOOGLE_CLIENT_ID } : null });
   if (parts[0] === "google") {
     if (!env.GOOGLE_PLACES_KEY) return bad("No Google key set", 404);
+    if (authOn) {
+      await ensureSchema(db);
+      if (!(await sessionUser(db, request))) return bad("Sign in first", 401);
+    }
     return googleLookup(env, url);
   }
 
@@ -254,6 +310,7 @@ async function handleApi(request, env) {
   // ---- sign-in -----------------------------------------------------------
   if (parts[0] === "auth" && parts[1] === "google" && method === "POST") {
     if (!authOn) return bad("Google sign-in is not set up", 404);
+    if (!(await allowed(env.AUTH_LIMITER, request.headers.get("cf-connecting-ip") || "local"))) return bad("Too many sign-in attempts. Wait a minute.", 429);
     let body = {};
     try { body = await request.json(); } catch {}
     let claims;
@@ -276,6 +333,8 @@ async function handleApi(request, env) {
     return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture } }) : bad("Sign in first", 401);
   }
   if (authOn && !user) return bad("Sign in first", 401);
+  if (method !== "GET" && !(await allowed(env.WRITE_LIMITER, user?.id || request.headers.get("cf-connecting-ip") || "local")))
+    return bad("You're making changes very fast. Wait a minute and try again.", 429);
 
   let body = {};
   if (method === "POST" || method === "PUT") {
@@ -331,17 +390,20 @@ async function handleApi(request, env) {
     return data ? json(data) : bad("Trip not found", 404);
   }
 
-  if (!(await tripExists(db, tripId))) return bad("Trip not found", 404);
+  const tripRow = await db.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(tripId).first();
+  if (!tripRow) return bad("Trip not found", 404);
+  const isOrganizer = !authOn || !tripRow.owner_id || tripRow.owner_id === user.id;
+  const organizerOnly = () => bad("Only the trip's organizer can do this", 403);
   const now = new Date().toISOString();
   // The signed-in person's name in this trip (joins them if needed). Null when sign-in is off.
   const me = user ? await memberName(db, tripId, user) : null;
 
   // DELETE /api/trips/:id -> delete the whole trip for everyone (creator only)
   if (parts.length === 2 && method === "DELETE") {
-    const t = await db.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(tripId).first();
-    if (authOn && t.owner_id && t.owner_id !== user.id) return bad("Only the person who made this trip can delete it", 403);
+    if (!isOrganizer) return bad("Only the person who made this trip can delete it", 403);
     await db.batch([
       db.prepare("DELETE FROM votes WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM expenses WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trips WHERE id = ?").bind(tripId),
@@ -363,11 +425,13 @@ async function handleApi(request, env) {
 
   // PUT /api/trips/:id  -> settings (name, days, start date, group size, base)
   if (parts.length === 2 && method === "PUT") {
+    if (!isOrganizer) return organizerOnly();
     const sets = [], vals = [];
     if ("name" in body && text(body.name, 80)) { sets.push("name = ?"); vals.push(text(body.name, 80)); }
     if ("days" in body) { sets.push("days = ?"); vals.push(int(body.days, 1, 30, 3)); }
     if ("startDate" in body) { sets.push("start_date = ?"); vals.push(text(body.startDate, 10) || null); }
     if ("groupSize" in body) { sets.push("group_size = ?"); vals.push(int(body.groupSize, 1, 200, null)); }
+    if ("currency" in body && /^[A-Z]{3}$/.test(body.currency || "")) { sets.push("currency = ?"); vals.push(body.currency); }
     if ("base" in body) { sets.push("base_json = ?"); const b = cleanBase(body.base); vals.push(b ? JSON.stringify(b) : null); }
     if (!sets.length) return bad("Nothing to change");
     sets.push("version = version + 1");
@@ -415,6 +479,11 @@ async function handleApi(request, env) {
   }
 
   // PUT /api/trips/:id/places/:pid {category, note}
+  if (parts[2] === "places" && parts[3] && (method === "PUT" || method === "DELETE") && !isOrganizer) {
+    const pl = await db.prepare("SELECT added_by FROM places WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
+    if (!pl) return bad("Place not found", 404);
+    if (!me || pl.added_by !== me) return bad("Only the organizer or the person who added this place can change it", 403);
+  }
   if (parts[2] === "places" && parts[3] && method === "PUT") {
     const sets = [], vals = [];
     if ("category" in body && CATEGORIES.has(body.category)) { sets.push("category = ?"); vals.push(body.category); }
@@ -452,8 +521,52 @@ async function handleApi(request, env) {
     return json({ ok: true });
   }
 
+  // POST /api/trips/:id/expenses -> add an expense or a settle-up payment
+  if (parts[2] === "expenses" && parts.length === 3 && method === "POST") {
+    const e = cleanExpense(body);
+    if (e.error) return bad(e.error);
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM expenses WHERE trip_id = ?").bind(tripId).first();
+    if (count.n >= 3000) return bad("This trip already has 3000 expenses", 409);
+    const id = randomId(10);
+    await db.batch([
+      db.prepare(`INSERT INTO expenses (id, trip_id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, tripId, e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, me || text(body.by, 40) || null, now),
+      bump(db, tripId),
+    ]);
+    return json({ id }, 201);
+  }
+
+  if (parts[2] === "expenses" && parts[3] && (method === "PUT" || method === "DELETE") && !isOrganizer) {
+    const ex = await db.prepare("SELECT created_by FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
+    if (!ex) return bad("Expense not found", 404);
+    if (!me || ex.created_by !== me) return bad("Only the organizer or the person who added this can change it", 403);
+  }
+
+  // PUT /api/trips/:id/expenses/:eid -> edit
+  if (parts[2] === "expenses" && parts[3] && method === "PUT") {
+    const e = cleanExpense(body);
+    if (e.error) return bad(e.error);
+    const r = await db.prepare(`UPDATE expenses SET kind = ?, description = ?, amount = ?, paid_by = ?, split_json = ?, category = ?, spent_on = ?, updated_at = ?
+                                WHERE id = ? AND trip_id = ?`)
+      .bind(e.kind, e.description, e.amount, e.paidBy, JSON.stringify(e.split), e.category, e.spentOn, now, parts[3], tripId).run();
+    if (!r.meta?.changes) return bad("Expense not found", 404);
+    await bump(db, tripId).run();
+    return json({ ok: true });
+  }
+
+  // DELETE /api/trips/:id/expenses/:eid
+  if (parts[2] === "expenses" && parts[3] && method === "DELETE") {
+    await db.batch([
+      db.prepare("DELETE FROM expenses WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
+      bump(db, tripId),
+    ]);
+    return json({ ok: true });
+  }
+
   // PUT /api/trips/:id/plan
   if (parts[2] === "plan" && method === "PUT") {
+    if (!isOrganizer) return organizerOnly();
     const trip = await db.prepare("SELECT days FROM trips WHERE id = ?").bind(tripId).first();
     const plan = body.plan === null ? null : cleanPlan(body.plan, trip.days);
     if (body.plan !== null && !plan) return bad("Plan is not valid");

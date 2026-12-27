@@ -10,7 +10,18 @@ Plan a trip with friends, for any destination: everyone adds places, the group v
 - "Ideas nearby" lists well-known spots in the destination or around a place, one tap to add.
 - Everyone votes Yes or No. A place is **In** when more people say yes than no.
 - "Make the plan" splits the places that are in across the days by area and orders each day for the shortest drive from your stay and back. Each day has an "Open in Google Maps" button for turn-by-turn directions. Anyone can move a stop to another day.
+- **Money:** split trip costs like Splitwise. Add an expense, say who paid, split it equally or by exact amounts (people not on the app can be included). Roamies shows each person's balance and the fewest payments to settle up, which you record with one tap. Download everything as a CSV.
+- **Organizer:** whoever creates a trip is its organizer. Only they can make or change the plan, set the stay, change trip settings (name, days, dates, currency) and delete the trip. Everyone can add places, vote, add expenses and record payments. People can remove places and expenses they added themselves; the organizer can remove anything. These rules are checked on the server.
 - Changes show up on everyone's phone within about 5 seconds.
+
+## Security
+
+- Every trip request needs a Google sign-in. Votes, places and expenses are always saved under the signed-in person's name, whatever the page sends.
+- Writes from other websites are refused (Origin check plus SameSite cookies). Sessions are random tokens in HttpOnly cookies.
+- All database queries use bound parameters. Expenses are checked on the server: amounts in whole cents, and splits must add up exactly.
+- Cloudflare rate limits: 120 changes a minute per person and 20 sign-in attempts a minute per IP address (`ratelimits` in `wrangler.jsonc`).
+- `public/_headers` sets a Content Security Policy, blocks framing and sets other safe defaults.
+- Database upgrades only add tables and columns, never change or remove existing data.
 
 ## Cost
 

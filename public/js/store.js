@@ -34,6 +34,9 @@ export class RemoteStore {
   deletePlace(id, pid) { return call("DELETE", `trips/${id}/places/${pid}`); }
   vote(id, v) { return call("POST", `trips/${id}/votes`, v); }
   savePlan(id, plan) { return call("PUT", `trips/${id}/plan`, { plan }); }
+  addExpense(id, e) { return call("POST", `trips/${id}/expenses`, e); }
+  updateExpense(id, eid, e) { return call("PUT", `trips/${id}/expenses/${eid}`, e); }
+  deleteExpense(id, eid) { return call("DELETE", `trips/${id}/expenses/${eid}`); }
 }
 
 // ---- demo store (this browser only) ------------------------------------------------
@@ -77,6 +80,9 @@ export class DemoStore {
     if (!t) throw new Error("Trip not found");
     const out = structuredClone(t);
     out.trip.canDelete = true;
+    out.trip.isOrganizer = true;
+    out.trip.currency ||= "INR";
+    out.expenses = (out.expenses || []).slice().sort((a, b) => (b.spent_on || b.created_at).localeCompare(a.spent_on || a.created_at));
     return out;
   }
   async version(id) { return load().trips[id]?.trip.version ?? 0; }
@@ -111,6 +117,17 @@ export class DemoStore {
     });
   }
   savePlan(id, plan) { return this._with(id, (t) => { t.trip.plan = plan; }); }
+  _exp(e, by) {
+    return { kind: e.kind === "payment" ? "payment" : "expense", description: e.description || "Payment", amount: e.amount, paid_by: e.paidBy,
+      split: e.split.filter((x) => x.share > 0), category: e.kind === "payment" ? null : e.category || "other", spent_on: e.spentOn || null, created_by: by || null };
+  }
+  addExpense(id, e) {
+    return this._with(id, (t) => { const eid = rid(10); (t.expenses ||= []).unshift({ id: eid, ...this._exp(e, e.by), created_at: new Date().toISOString() }); return { id: eid }; });
+  }
+  updateExpense(id, eid, e) {
+    return this._with(id, (t) => { const x = (t.expenses || []).find((y) => y.id === eid); if (x) Object.assign(x, this._exp(e, x.created_by)); });
+  }
+  deleteExpense(id, eid) { return this._with(id, (t) => { t.expenses = (t.expenses || []).filter((y) => y.id !== eid); }); }
   reset() { try { localStorage.removeItem(KEY); } catch {} memory = null; }
 }
 

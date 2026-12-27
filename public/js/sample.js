@@ -25,6 +25,14 @@ export const SAMPLE_CATALOG = [
   ["Dudhsagar Falls", "nature", 15.3144, 74.3143, "Sonaulim, South Goa"],
 ].map(([name, category, lat, lon, address]) => ({ name, category, lat, lon, address, kind: category, sourceId: "demo-" + name.toLowerCase().replace(/\W+/g, "-") }));
 
+// Demo expense split equally (amounts in paise).
+function exp(id, description, category, amount, paid_by, names, spent_on) {
+  const base = Math.floor(amount / names.length);
+  let rem = amount - base * names.length;
+  const split = names.map((name) => ({ name, share: base + (rem-- > 0 ? 1 : 0) }));
+  return { id, kind: "expense", description, category, amount, paid_by, split, spent_on, created_by: paid_by, created_at: spent_on + "T12:00:00Z" };
+}
+
 const pick = (name, id, by) => {
   const c = SAMPLE_CATALOG.find((x) => x.name === name);
   return { ...P(id, c.name, c.category, c.lat, c.lon, c.address, by), source_id: c.sourceId };
@@ -81,4 +89,10 @@ export const SAMPLE_TRIP = {
     ...yes("p13", "Meera", "Asha", "Rohan"),
   ],
   members: ["Asha", "Kabir", "Meera", "Rohan", "Tara"].map((name) => ({ name, joined_at: "2026-12-20T10:00:00Z" })),
+  expenses: [
+    exp("e1", "Villa in Candolim, 4 nights", "stay", 4800000, "Asha", ["Asha", "Kabir", "Meera", "Rohan", "Tara"], "2027-01-15"),
+    exp("e2", "Scooter rental", "travel", 600000, "Kabir", ["Asha", "Kabir", "Meera", "Rohan", "Tara"], "2027-01-15"),
+    exp("e3", "Seafood lunch at the shack", "food", 384000, "Meera", ["Asha", "Kabir", "Meera", "Rohan"], "2027-01-16"),
+    exp("e4", "Fort Aguada tickets", "fun", 50000, "Rohan", ["Asha", "Kabir", "Meera", "Rohan", "Tara"], "2027-01-16"),
+  ],
 };
