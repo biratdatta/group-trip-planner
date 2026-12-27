@@ -112,3 +112,9 @@ test("text export", () => {
   const txt = itineraryText({ trip: { name: "Goa", destination: "Goa" }, plan: { days: [{ items: [{ type: "place", placeId: "fort", start: 600 }] }] }, placeOf: () => ({ name: "Fort Aguada" }) });
   assert.match(txt, /\*Day 1\*\n10:00  Fort Aguada/);
 });
+
+test("a night market goes in the evening even though it's shopping", () => {
+  const day = [{ id: "nm", name: "Saturday Night Market", category: "shopping", lat: 15.56, lon: 73.76 }, { id: "fort", name: "Fort", category: "sight", lat: 15.49, lon: 73.77 }];
+  const items = scheduleDay({ places: day, base: { lat: 15.518, lon: 73.762 }, window: { start: 9 * 60, end: 23 * 60 }, prefs: {} });
+  assert.ok(items.find((i) => i.placeId === "nm").start >= 19 * 60);
+});

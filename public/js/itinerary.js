@@ -175,9 +175,19 @@ export function assignDays({ places, base, days, prefs }) {
 }
 
 // ---- 2. order a day by time of day and distance, then build its timeline -------------------
+// Names tell more than the type: a "night market" is an evening thing, a "sunset point" is for sunset.
+export function timeKind(p) {
+  const n = p.name || "";
+  if (/night market|night bazaar|saturday night|sunday night|night club|nightclub/i.test(n)) return "nightlife";
+  if (/sunset|view ?point|lookout/i.test(n)) return "sunset";
+  if (/breakfast|brunch|bakery|caf[eé]|coffee/i.test(n) && p.category === "food") return "breakfast";
+  return p.category;
+}
+const KIND_TARGET = { sunset: 17 * 60 + 30, breakfast: 9 * 60 + 15 };
 function targetsFor(list) {
-  let foods = list.filter((p) => p.category === "food");
   const t = new Map();
+  for (const p of list) { const k = timeKind(p); if (k !== p.category && (KIND_TARGET[k] || TARGET[k])) t.set(p.id, KIND_TARGET[k] ?? TARGET[k]); }
+  const foods = list.filter((p) => p.category === "food" && !t.has(p.id));
   foods.forEach((p, i) => t.set(p.id, i === 0 ? LUNCH : i === 1 ? DINNER : 16 * 60 + 30));
   for (const p of list) if (!t.has(p.id)) t.set(p.id, TARGET[p.category] ?? 12 * 60);
   return t;
@@ -219,7 +229,11 @@ export function scheduleDay({ places, base, window, prefs, kept = [], travel }) 
     maybeBreaks();
     const dur = p.dur ?? DURATION[p.category] ?? 60;
     let tr = tv(prev, p);
-    let start = Math.max(t + tr, EARLIEST[p.category] ?? 0, targets.get(p.id) === DINNER ? 19 * 60 + 30 : 0);
+    let start = Math.max(t + tr, EARLIEST[timeKind(p)] ?? EARLIEST[p.category] ?? 0, targets.get(p.id) === DINNER ? 19 * 60 + 30 : 0);
+    // The day's last beach waits for the softer afternoon light instead of the midday heat.
+    if (p.category === "beach" && !left.some((x) => x.category === "beach")) start = Math.max(start, Math.min(15 * 60, window.end - dur));
+    // A long gap before a stop becomes visible free time.
+    if (start - (t + tr) >= 60 && items.length) items.push({ id: `auto-free-${p.id}`, type: "custom", kind: "free", title: "Free time", start: t, dur: start - tr - t, travel: 0, auto: true });
     while (fixed.length && fixed[0].start < start + dur) { pushFixed(fixed.shift()); tr = tv(prev, p); start = Math.max(t + tr, start); }
     items.push({ id: `p-${p.id}`, type: "place", placeId: p.id, start, dur, travel: tr, note: p.note || "", with: p.with || null });
     t = start + dur; prev = p;

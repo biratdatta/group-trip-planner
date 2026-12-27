@@ -9,7 +9,16 @@ Plan a trip with friends, for any destination: everyone adds places, the group v
 - Five tabs: Home (top picks and all places), Map, Plan, People and Settings.
 - "Ideas nearby" lists well-known spots in the destination or around a place, one tap to add.
 - Everyone votes Yes or No. A place is **In** when more people say yes than no.
-- "Make the plan" splits the places that are in across the days by area and orders each day for the shortest drive from your stay and back. Each day has an "Open in Google Maps" button for turn-by-turn directions. Anyone can move a stop to another day.
+- **Make the plan** builds a real day-by-day itinerary:
+  - **Votes decide priority**: the most-voted places go in first; if there's more than fits your pace and hours, the weakest are listed under "Didn't fit".
+  - **Right time of day**: sights and nature in the morning, lunch and dinner at meal times, beaches toward the afternoon, viewpoints at sunset, nightlife and night markets after dark. A lunch break or free time is added when needed.
+  - **Realistic durations** per type (beach ~2.5 h, fort ~1.5 h…) with travel times, so every stop has a start time.
+  - **Your style** (organizer): pace (relaxed/normal/packed), day hours, car/walking/public transport, shorter first and last day, afternoon break, must-do pins ("Day 3"), and themed days (Beach day, Heritage, Food crawl…).
+  - Days stay compact by area, with no more than two of the same kind of place in a day when it can be avoided.
+- **Itinerary editor** (organizer): move stops up/down or to another day, set times (which locks them), change durations, add notes, add items that aren't places (flight, check-in, scooter pickup, meal, free time), mark who's doing a stop when the group splits up, and see warnings (late finish, long travel, beach at midday, overlaps, no meal). Re-planning keeps locked stops and your own items.
+- **Group**: everyone can thumbs-up/down a day and comment, and say whether they're coming each day. Expenses dated that day split between the people who came by default.
+- **On the trip**: a Today card shows what's now and next, when to leave and a one-tap route; "Running late?" pushes the day back or skips a stop; rain swaps suggest trading an outdoor day for a drier one (Open-Meteo forecast); print or save the itinerary as a PDF, or copy it for WhatsApp.
+- **People** (organizer): remove someone (they can't rejoin with the link until you let them back in) or hand the organizer role to someone else.
 - **Money:** split trip costs like Splitwise.
   - Split equally, by exact amounts, by percentages, by shares (2 for a couple, 1 for others), or **itemized**: list a bill's items, tick who had each, and tax/tip is shared by what each person ordered. People not on the app can be included.
   - **Simplify debts** (on by default): the fewest payments that settle the whole group. Turn it off to see who owes whom directly.

@@ -91,6 +91,7 @@
       <button class="avatar" id="meAvatar" aria-label="Your settings"></button>
     </header>
     <p class="meta" id="tMeta"></p>
+    <div id="homeToday" class="today-box"></div>
 
     <div class="search-row">
       <div class="search-wrap grow">
@@ -123,9 +124,11 @@
   <!-- Plan tab -->
   <section id="tab-plan" class="screen tab" hidden>
     <header class="head"><div class="head-title static"><small>Your days</small><b>Plan</b></div></header>
+    <div id="todayBox" class="today-box"></div>
     <div class="stay-card">
       <div class="stay-ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg></div>
       <div class="grow"><small>Where you're staying</small><b id="baseName">Not set yet</b></div>
+      <button class="btn ghost org-only" id="stayChange">Change</button>
     </div>
     <div class="search-row org-only">
       <div class="search-wrap grow">
@@ -139,11 +142,15 @@
     </div>
     <div id="stayChips" class="chips"></div>
     <label class="switch org-only"><input type="checkbox" id="inclUndecided"><span></span>Include undecided places</label>
+    <div id="prefsBox" class="prefs-box"></div>
     <button id="buildPlan" class="btn orange big org-only">Make the plan</button>
     <p id="planOrgNote" class="org-note" hidden></p>
+    <div id="wxBox"></div>
     <p id="planMsg" class="msg" hidden></p>
     <div class="sec-head"><h2 class="h1">Days</h2></div>
     <div class="grid" id="planGrid"></div>
+    <div id="unplacedBox" class="unplaced-box"></div>
+    <div id="planShare" class="plan-share" hidden><button class="btn ghost" id="printPlan">Print or save as PDF</button><button class="btn ghost" id="copyPlan">Copy for WhatsApp</button></div>
   </section>
 
   <!-- Money tab: split costs like Splitwise -->
@@ -176,6 +183,7 @@
     </div>
     <div class="sec-head"><h2 class="h1">Who's in</h2></div>
     <ul id="memberList" class="members"></ul>
+    <div id="removedBox"></div>
   </section>
 
   <!-- Settings tab -->
@@ -246,6 +254,7 @@
 <div id="toast" class="toast" hidden></div>
 </div>
 
+<div id="printView" class="print-view" aria-hidden="true"></div>
 <script src="vendor/leaflet.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>

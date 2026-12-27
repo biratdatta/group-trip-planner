@@ -64,6 +64,21 @@ const SCHEMA = [
      data BLOB NOT NULL,
      created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS receipts_trip ON receipts(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS plan_feedback (
+     id TEXT PRIMARY KEY,
+     trip_id TEXT NOT NULL,
+     day INTEGER NOT NULL,
+     author TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     text TEXT,
+     created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS feedback_trip ON plan_feedback(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS trip_bans (
+     trip_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     name TEXT,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (trip_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
@@ -78,6 +93,7 @@ const UPGRADES = [
   "ALTER TABLE trips ADD COLUMN owner_id TEXT",
   "ALTER TABLE trips ADD COLUMN currency TEXT",
   "ALTER TABLE members ADD COLUMN upi TEXT",
+  "ALTER TABLE trips ADD COLUMN prefs_json TEXT",
   "ALTER TABLE expenses ADD COLUMN orig_amount INTEGER",
   "ALTER TABLE expenses ADD COLUMN orig_currency TEXT",
   "ALTER TABLE expenses ADD COLUMN fx_rate REAL",
@@ -187,13 +203,33 @@ function cleanBase(b) {
   return { name: text(b.name, 120) || "Our stay", lat, lon };
 }
 
+const ITEM_KINDS = new Set(["flight", "train", "checkin", "transport", "meal", "free", "other"]);
+const names = (a, max = 60) => (Array.isArray(a) ? [...new Set(a.slice(0, max).map((x) => text(x, 40)).filter(Boolean))] : null);
+function cleanItem(it) {
+  if (!it || typeof it !== "object") return null;
+  const type = it.type === "custom" ? "custom" : "place";
+  const out = {
+    id: text(it.id, 40) || null, type,
+    start: int(it.start, 0, 2880, 540), dur: int(it.dur, 0, 1440, 60), travel: int(it.travel, 0, 1440, 0),
+    locked: !!it.locked, note: text(it.note, 200) || "",
+  };
+  if (type === "place") { out.placeId = text(it.placeId, 20); if (!out.placeId) return null; }
+  else { out.title = text(it.title, 80) || "Plan"; out.kind = ITEM_KINDS.has(it.kind) ? it.kind : "other"; if (it.auto) out.auto = true; }
+  const w = names(it.with); if (w && w.length) out.with = w;
+  return out;
+}
 function cleanPlan(p, days) {
   if (!p || typeof p !== "object" || !Array.isArray(p.days)) return null;
   const out = {
+    version: p.version === 2 ? 2 : 1,
     builtAt: text(p.builtAt, 40),
     builtBy: text(p.builtBy, 40),
     includeUndecided: !!p.includeUndecided,
+    unplaced: Array.isArray(p.unplaced) ? p.unplaced.slice(0, 300).map((s) => text(s, 20)).filter(Boolean) : [],
     days: p.days.slice(0, days).map((d) => ({
+      items: Array.isArray(d?.items) ? d.items.slice(0, 60).map(cleanItem).filter(Boolean) : undefined,
+      theme: ["beach", "sight", "nature", "food", "shopping", "nightlife"].includes(d?.theme) ? d.theme : null,
+      attendees: names(d?.attendees, 200),
       stops: Array.isArray(d?.stops) ? d.stops.slice(0, 40).map((s) => text(s, 20)).filter(Boolean) : [],
       km: num(d?.km, 0, 100000) ?? 0,
       minutes: num(d?.minutes, 0, 100000) ?? 0,
@@ -204,19 +240,35 @@ function cleanPlan(p, days) {
     })),
   };
   const size = JSON.stringify(out).length;
-  return size > 400_000 ? null : out;
+  return size > 450_000 ? null : out;
+}
+function cleanPrefs(b) {
+  if (!b || typeof b !== "object") return null;
+  const hhmm = (v, d) => (/^\d{2}:\d{2}$/.test(v || "") ? v : d);
+  const out = {
+    pace: ["relaxed", "normal", "packed"].includes(b.pace) ? b.pace : "normal",
+    start: hhmm(b.start, "09:00"), end: hhmm(b.end, "21:30"),
+    mode: ["drive", "walk", "transit"].includes(b.mode) ? b.mode : "drive",
+    breakAfternoon: !!b.breakAfternoon, shortEnds: b.shortEnds !== false,
+    pins: {}, themes: {},
+  };
+  if (b.pins && typeof b.pins === "object") for (const [k, v] of Object.entries(b.pins).slice(0, 300)) { const d = int(v, 0, 29, null); if (text(k, 20) && d != null) out.pins[text(k, 20)] = d; }
+  if (b.themes && typeof b.themes === "object") for (const [k, v] of Object.entries(b.themes).slice(0, 30)) { const d = int(k, 0, 29, null); if (d != null && ["beach", "sight", "nature", "food", "shopping", "nightlife"].includes(v)) out.themes[d] = v; }
+  return out;
 }
 
 // ---- trip read ---------------------------------------------------------------
 async function readTrip(db, id, user = null, authOn = false) {
+  const banRows = await db.prepare("SELECT user_id, name, created_at FROM trip_bans WHERE trip_id = ? ORDER BY created_at").bind(id).all().catch(() => ({ results: [] }));
   const trip = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
   if (!trip) return null;
-  const [places, votes, members, expenses, org] = await db.batch([
+  const [places, votes, members, expenses, org, feedback] = await db.batch([
     db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
     db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
     db.prepare("SELECT name, joined_at, picture, upi FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
     db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at, orig_amount, orig_currency, fx_rate, split_mode, meta_json, has_receipt FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
     db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(id, trip.owner_id || ""),
+    db.prepare("SELECT id, day, author, kind, text, created_at FROM plan_feedback WHERE trip_id = ? ORDER BY created_at DESC LIMIT 500").bind(id),
   ]);
   const organizer = org.results[0];
   return {
@@ -233,6 +285,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       plan: trip.plan_json ? JSON.parse(trip.plan_json) : null,
       version: trip.version,
       currency: trip.currency || "INR",
+      prefs: trip.prefs_json ? JSON.parse(trip.prefs_json) : null,
       // Who may delete it: the creator. Trips made before sign-in existed have no owner, so any member may.
       canDelete: !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id),
       // The organizer (creator) runs the plan and settings. Trips with no owner let anyone do it.
@@ -242,6 +295,8 @@ async function readTrip(db, id, user = null, authOn = false) {
     places: places.results,
     votes: votes.results,
     members: members.results.map((m) => ({ ...m, organizer: !!organizer && m.name === organizer.name })),
+    feedback: feedback.results,
+    removed: (!authOn || !trip.owner_id || (user && trip.owner_id === user.id)) ? banRows.results.map((b) => ({ userId: b.user_id, name: b.name, at: b.created_at })) : [],
     expenses: expenses.results.map(({ split_json, meta_json, ...e }) => ({ ...e, split: JSON.parse(split_json), meta: meta_json ? JSON.parse(meta_json) : null })),
   };
 }
@@ -460,6 +515,8 @@ async function handleApi(request, env) {
   if (parts[0] !== "trips" || !parts[1]) return bad("Not found", 404);
   const tripId = parts[1];
   if (!/^[a-z0-9]{6,12}$/.test(tripId)) return bad("Not found", 404);
+  if (user && (await db.prepare("SELECT 1 FROM trip_bans WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first()))
+    return bad("The organizer removed you from this trip", 403);
 
   // GET /api/trips/:id/version -> cheap change check for polling
   if (parts[2] === "version" && method === "GET") {
@@ -488,10 +545,94 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM votes WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM expenses WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM receipts WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM trip_bans WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trips WHERE id = ?").bind(tripId),
     ]);
+    return json({ ok: true });
+  }
+
+  // DELETE /api/trips/:id/members/:name -> organizer removes someone (they can't rejoin with the link)
+  if (parts[2] === "members" && parts[3] && method === "DELETE") {
+    if (!isOrganizer) return organizerOnly();
+    const name = text(decodeURIComponent(parts[3]), 40);
+    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name).first();
+    if (!m) return bad("Not in this trip", 404);
+    if (m.user_id && m.user_id === tripRow.owner_id) return bad("The organizer can't be removed. Make someone else organizer first.");
+    if (name === me) return bad("Use Leave trip to remove yourself");
+    const stmts = [
+      db.prepare("DELETE FROM members WHERE trip_id = ? AND name = ?").bind(tripId, name),
+      db.prepare("DELETE FROM votes WHERE trip_id = ? AND voter = ?").bind(tripId, name),
+      bump(db, tripId),
+    ];
+    if (m.user_id) stmts.push(db.prepare("INSERT OR REPLACE INTO trip_bans (trip_id, user_id, name, created_at) VALUES (?, ?, ?, ?)").bind(tripId, m.user_id, name, now));
+    await db.batch(stmts);
+    return json({ ok: true });
+  }
+
+  // DELETE /api/trips/:id/removed/:userId -> organizer lets someone back in
+  if (parts[2] === "removed" && parts[3] && method === "DELETE") {
+    if (!isOrganizer) return organizerOnly();
+    await db.batch([db.prepare("DELETE FROM trip_bans WHERE trip_id = ? AND user_id = ?").bind(tripId, text(decodeURIComponent(parts[3]), 100)), bump(db, tripId)]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/organizer {name} -> hand the organizer role to another signed-in member
+  if (parts[2] === "organizer" && method === "POST") {
+    if (!isOrganizer) return organizerOnly();
+    const m = await db.prepare("SELECT user_id FROM members WHERE trip_id = ? AND name = ?").bind(tripId, text(body.name, 40)).first();
+    if (!m || !m.user_id) return bad("Pick someone who has signed in to this trip");
+    await db.prepare("UPDATE trips SET owner_id = ?, version = version + 1 WHERE id = ?").bind(m.user_id, tripId).run();
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/feedback {day, kind: up|down|comment, text} -> the group reacts to a day
+  if (parts[2] === "feedback" && parts.length === 3 && method === "POST") {
+    const day = int(body.day, 0, 29, null);
+    const kind = ["up", "down", "comment"].includes(body.kind) ? body.kind : null;
+    const author = me || text(body.author, 40);
+    if (day == null || !kind || !author) return bad("Feedback is not valid");
+    const words = text(body.text, 500);
+    if (kind === "comment" && !words) return bad("Write a comment");
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM plan_feedback WHERE trip_id = ?").bind(tripId).first();
+    if (n.n >= 2000) return bad("Too many comments on this trip", 409);
+    const stmts = [];
+    // one thumbs up/down per person per day; tapping the same again removes it
+    if (kind !== "comment") {
+      const had = await db.prepare("SELECT kind FROM plan_feedback WHERE trip_id = ? AND day = ? AND author = ? AND kind IN ('up','down')").bind(tripId, day, author).first();
+      stmts.push(db.prepare("DELETE FROM plan_feedback WHERE trip_id = ? AND day = ? AND author = ? AND kind IN ('up','down')").bind(tripId, day, author));
+      if (had?.kind === kind) { stmts.push(bump(db, tripId)); await db.batch(stmts); return json({ ok: true, removed: true }); }
+    }
+    stmts.push(db.prepare("INSERT INTO plan_feedback (id, trip_id, day, author, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(randomId(10), tripId, day, author, kind, kind === "comment" ? words : null, now));
+    stmts.push(bump(db, tripId));
+    await db.batch(stmts);
+    return json({ ok: true }, 201);
+  }
+
+  // DELETE /api/trips/:id/feedback/:fid -> author or organizer
+  if (parts[2] === "feedback" && parts[3] && method === "DELETE") {
+    const f = await db.prepare("SELECT author FROM plan_feedback WHERE id = ? AND trip_id = ?").bind(parts[3], tripId).first();
+    if (!f) return bad("Not found", 404);
+    if (!isOrganizer && f.author !== me) return bad("Only the organizer or whoever wrote it can delete this", 403);
+    await db.batch([db.prepare("DELETE FROM plan_feedback WHERE id = ?").bind(parts[3]), bump(db, tripId)]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/attendance {day, coming, name?} -> who's there each day (yourself; organizer can set anyone)
+  if (parts[2] === "attendance" && method === "POST") {
+    const day = int(body.day, 0, 29, null);
+    const who = isOrganizer && body.name ? text(body.name, 40) : me || text(body.name, 40);
+    if (day == null || !who) return bad("Attendance is not valid");
+    const row = await db.prepare("SELECT plan_json FROM trips WHERE id = ?").bind(tripId).first();
+    const plan = row?.plan_json ? JSON.parse(row.plan_json) : null;
+    if (!plan?.days?.[day]) return bad("Make the plan first");
+    const all = (await db.prepare("SELECT name FROM members WHERE trip_id = ?").bind(tripId).all()).results.map((m) => m.name);
+    const set = new Set(plan.days[day].attendees || all);
+    if (body.coming) set.add(who); else set.delete(who);
+    plan.days[day].attendees = [...set].slice(0, 200);
+    await db.prepare("UPDATE trips SET plan_json = ?, version = version + 1 WHERE id = ?").bind(JSON.stringify(plan), tripId).run();
     return json({ ok: true });
   }
 
@@ -529,6 +670,7 @@ async function handleApi(request, env) {
     if ("startDate" in body) { sets.push("start_date = ?"); vals.push(text(body.startDate, 10) || null); }
     if ("groupSize" in body) { sets.push("group_size = ?"); vals.push(int(body.groupSize, 1, 200, null)); }
     if ("currency" in body && /^[A-Z]{3}$/.test(body.currency || "")) { sets.push("currency = ?"); vals.push(body.currency); }
+    if ("prefs" in body) { const pr = cleanPrefs(body.prefs); sets.push("prefs_json = ?"); vals.push(pr ? JSON.stringify(pr) : null); }
     if ("base" in body) { sets.push("base_json = ?"); const b = cleanBase(body.base); vals.push(b ? JSON.stringify(b) : null); }
     if (!sets.length) return bad("Nothing to change");
     sets.push("version = version + 1");

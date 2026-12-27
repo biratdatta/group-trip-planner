@@ -4,8 +4,9 @@ import {
   CATEGORIES, searchPlaces, routeThrough, travelMatrix, photosNear, ideasNear, ideasInArea,
   googleInfo, googleSearchLink, googleDirectionsLink, weatherAt,
 } from "./providers.js";
-import { planDays, orderDay, haversineKm, estimateDrive, matrixFromPoints, tally } from "./planner.js";
-import { sceneSvg } from "./art.js";
+import { haversineKm, estimateDrive, tally } from "./planner.js";
+import { sceneSvg, placeArt, sceneKey } from "./art.js";
+import { DURATION, THEMES, CUSTOM_KINDS, cleanPrefs, dayWindow, travelMinutes, recomputeTimes, dayWarnings, planItinerary, weatherSwaps, itineraryText, toMin, fromMin, fmtDur } from "./itinerary.js";
 import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv, splitByWeights, splitByPercent, itemizedSplit, convertSplit, pairwiseDebts, spendingStats, upiLink, UPI_RE } from "./money.js";
 
 const APP = "Roamies";
@@ -77,7 +78,7 @@ async function busy(btn, fn) {
 }
 const myVote = (pid) => S.data.votes.find((v) => v.place_id === pid && v.voter === S.me)?.value || 0;
 const placeById = (id) => S.data.places.find((p) => p.id === id);
-const art = (p) => `<div class="art">${sceneSvg(p.category, p.id || p.name)}</div>`;
+const art = (p) => `<div class="art">${placeArt(p)}</div>`;
 function planDayOf(pid) {
   const plan = S.data.trip.plan;
   if (!plan) return null;
@@ -184,7 +185,12 @@ async function openTrip(id) {
   S.tripId = id; closePage(true);
   $("home").hidden = true; $("signin").hidden = true; $("tripView").hidden = false;
   try { S.data = await S.store.getTrip(id); }
-  catch (e) { if (e.status === 401) return; forget(id); toast("That trip wasn't found. It may have been deleted."); location.hash = ""; return; }
+  catch (e) {
+    if (e.status === 401) return;
+    forget(id);
+    toast(e.status === 403 ? "The organizer removed you from this trip." : "That trip wasn't found. It may have been deleted.", 4000);
+    location.hash = ""; return;
+  }
   S.version = S.data.trip.version;
   remember(S.data.trip);
   if (authOn()) {
@@ -231,6 +237,7 @@ function render() {
   renderHome();
   renderPlan();
   renderGroup();
+  wirePeople();
   renderMoney();
   renderSettings();
   drawBigMap(false);
@@ -242,6 +249,7 @@ function render() {
 const CAT_ORDER = ["all", "beach", "food", "sight", "nature", "nightlife", "shopping", "stay", "other"];
 function renderHome() {
   const { places, votes } = S.data;
+  $("homeToday").innerHTML = todayCardHtml(); wireToday($("homeToday"));
   const present = new Set(places.map((p) => p.category));
   const cats = CAT_ORDER.filter((c) => c === "all" || present.has(c));
   if (!cats.includes(S.cat)) S.cat = "all";
@@ -429,7 +437,7 @@ function renderPlacePage(id, refresh) {
     <div class="duo"><div class="mini-map" id="placeMapSlot"></div>${weatherCard(S.weather.has(p.id) ? S.weather.get(p.id) : undefined)}</div>
     <div class="trio">
       <a target="_blank" rel="noopener" href="${esc(googleDirectionsLink(base, [p]))}">${I.route}Route</a>
-      <a target="_blank" rel="noopener" href="${esc(reviews)}">${I.review}Reviews</a>
+      <a target="_blank" rel="noopener" href="${esc(reviews)}" title="Photos, reviews and opening hours on Google Maps">${I.review}Google Maps</a>
       <button id="pIdeas">${I.spark}Nearby</button>
     </div>
     <div class="votes">
@@ -439,6 +447,7 @@ function renderPlacePage(id, refresh) {
     <p class="who">${t.yesBy.length ? `Yes: ${esc(t.yesBy.join(", "))}` : "No yes votes yet"}${t.noBy.length ? ` · No: ${esc(t.noBy.join(", "))}` : ""}</p>
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
     ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
+    ${isOrg() && S.data.trip.days > 1 && p.category !== "stay" ? `<label class="pin-row">Must do on <select id="pPin"><option value="">Any day</option>${Array.from({ length: S.data.trip.days }, (_, j) => `<option value="${j}" ${prefsNow().pins[p.id] === j ? "selected" : ""}>Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`).join("")}</select></label>` : ""}
     <div id="pIdeasBox"></div>
     ${isOrg() || (p.added_by && p.added_by === S.me) ? `<button class="remove" id="pDel">Remove from the list</button>` : ""}`;
 
@@ -460,6 +469,7 @@ function renderPlacePage(id, refresh) {
     const a = img.closest("a"); const box = a?.parentElement; a?.remove();
     if (box && !box.querySelector("a")) { box.nextElementSibling?.classList.contains("credit") && box.nextElementSibling.remove(); box.remove(); }
   }, { once: true }));
+  $("pPin")?.addEventListener("change", (e) => { const pins = { ...prefsNow().pins }; if (e.target.value === "") delete pins[p.id]; else pins[p.id] = +e.target.value; savePrefsPatch({ pins }, e.target.value === "" ? "Unpinned" : `Pinned to Day ${+e.target.value + 1}. Tap Make the plan to apply.`); });
   $("pYes").onclick = () => castVote(p.id, 1);
   $("pNo").onclick = () => castVote(p.id, -1);
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
@@ -504,8 +514,9 @@ async function showIdeas(box, loader, heading) {
   const have = new Set(S.data.places.map((p) => p.source_id).filter(Boolean));
   if (!items.length) { box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">No well-known spots found here.</p>`; return; }
   box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">${esc(note)}</p>
-    <ul class="ideas">${items.map((it, i) => `<li><div class="mini-art">${sceneSvg(it.category, it.name)}</div>
+    <ul class="ideas">${items.map((it, i) => `<li><div class="mini-art">${sceneSvg(sceneKey(it.name, it.category, it.name), it.name)}</div>
       <div class="grow"><b>${esc(it.name)}</b><span>${esc([CATEGORIES[it.category], it.kind && it.kind !== it.category ? it.kind : ""].filter(Boolean).join(" · "))}</span></div>
+      <a class="btn ghost maps-mini" target="_blank" rel="noopener" title="See photos, reviews and hours on Google Maps" href="${esc(googleSearchLink(it, S.data.trip.destination))}">Maps</a>
       ${have.has(it.sourceId) ? `<span class="hint" style="margin:0">Added</span>` : `<button class="btn orange" data-i="${i}">Add</button>`}</li>`).join("")}</ul>`;
   box.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => busy(b, async () => {
     await addPlace(items[+b.dataset.i]);
@@ -533,40 +544,214 @@ function planCandidates(includeUndecided) {
 }
 const isOrg = () => !!S.data?.trip.isOrganizer;
 const orgName = () => S.data?.trip.organizer || "the organizer";
+const prefsNow = () => cleanPrefs(S.data?.trip.prefs);
+const MODE_LABEL = { drive: "Car or scooter", walk: "Walking", transit: "Public transport" };
+const MODE_ICON = { drive: I.route, walk: '<svg viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="2"/><path d="M10 21l2-6 3 3v3M8 12l3-4 3 2 2 3M11 8l-2 5"/></svg>', transit: '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/></svg>' };
+const KIND_ICON = {
+  flight: '<path d="M2.5 13.5l19-6-6 13.5-3-6.5z M12.5 14.5l9-7"/>', train: '<rect x="6" y="3" width="12" height="14" rx="3"/><path d="M6 10h12M9 21l1.5-4M15 21l-1.5-4"/>',
+  checkin: '<path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/>', transport: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-8h5l3 8M12 9l-1-3h-3"/>',
+  meal: '<path d="M7 3v8M5 3v4a2 2 0 0 0 4 0V3M7 11v10M17 3c-2.2 1.6-2.2 6.4 0 8v10"/>', free: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', other: '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.5"/>',
+};
+const kindIcon = (k) => `<span class="k-ic k-${esc(k || "other")}"><svg viewBox="0 0 24 24">${KIND_ICON[k] || KIND_ICON.other}</svg></span>`;
+const itemName = (it) => (it.type === "place" ? placeById(it.placeId)?.name || "Removed place" : it.title);
+const winFor = (di) => dayWindow(di, S.data.trip.days, prefsNow());
+const travelFn = () => { const m = prefsNow().mode; return (a, b) => travelMinutes(a, b, m); };
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// Old plans only had a list of stops; give them a timeline.
+function dayItems(d, di) {
+  if (Array.isArray(d.items)) return d.items;
+  const items = (d.stops || []).filter((id) => placeById(id)).map((id) => ({ id: `p-${id}`, type: "place", placeId: id, dur: DURATION[placeById(id).category] ?? 60 }));
+  return recomputeTimes(items, { base: S.data.trip.base, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+}
+const placeOfForWarn = (id) => placeById(id);
+const dayEnd = (items) => (items.length ? items[items.length - 1].start + (items[items.length - 1].dur || 0) : 0);
+
+// "Today" during the trip (?today=YYYY-MM-DD&now=HH:MM in the address lets you preview it).
+const qp = new URLSearchParams(location.search);
+function tripDayIndex() {
+  const sd = S.data?.trip.startDate;
+  if (!sd || !S.data.trip.plan) return null;
+  const [y, m, d] = sd.split("-").map(Number);
+  const today = qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date();
+  const idx = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(y, m - 1, d)) / 86400000);
+  return idx >= 0 && idx < S.data.trip.plan.days.length ? idx : null;
+}
+const nowMin = () => (qp.get("now") ? toMin(qp.get("now")) : new Date().getHours() * 60 + new Date().getMinutes());
+
+function todayCardHtml() {
+  const di = tripDayIndex();
+  if (di == null) return "";
+  const items = dayItems(S.data.trip.plan.days[di], di);
+  const now = nowMin();
+  const cur = items.find((i) => i.start <= now && now < i.start + (i.dur || 0));
+  const next = items.find((i) => i.start > now);
+  const nextPlace = next?.type === "place" ? placeById(next.placeId) : null;
+  const leave = next ? next.start - (next.travel || 0) : null;
+  const late = leave != null && leave < now;
+  return `<div class="today-card">
+    <div class="today-top"><span class="live-dot"></span><b>Today · Day ${di + 1}</b><span class="hint" style="margin:0">${esc(dayDate(di, { weekday: "long", day: "numeric", month: "short" }))}</span></div>
+    ${cur ? `<p class="today-now">Now: <b>${esc(itemName(cur))}</b> until ${fromMin(cur.start + cur.dur)}</p>` : ""}
+    ${next ? `<p class="today-next">Next: <b>${esc(itemName(next))}</b> at ${fromMin(next.start)}${next.travel ? ` · leave by <b class="${late ? "neg" : ""}">${fromMin(leave)}</b>${late ? " (running late)" : ""}` : ""}</p>`
+      : `<p class="today-next">${items.length ? "That's everything for today." : "Nothing planned today."}</p>`}
+    <div class="today-acts">
+      ${nextPlace ? `<a class="btn orange" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [nextPlace]))}">${I.route}Go to ${esc(nextPlace.name)}</a>` : ""}
+      <button class="btn ghost" data-open-day="${di}">See today</button>
+      ${isOrg() && next ? `<button class="btn ghost late-btn">Running late?</button>` : ""}
+    </div></div>`;
+}
+function wireToday(root) {
+  root.querySelectorAll("[data-open-day]").forEach((b) => (b.onclick = () => openDay(+b.dataset.openDay)));
+  root.querySelector(".late-btn")?.addEventListener("click", runningLate);
+}
+function runningLate() {
+  const di = tripDayIndex(); if (di == null) return;
+  dialog(`<h2 class="h1 dlg-title">Running late?</h2><p class="dlg-text">Push the rest of today back, or skip the next stop. Times you locked stay put.</p>
+    <div class="late-grid"><button class="opt" data-shift="15">15 min later</button><button class="opt" data-shift="30">30 min later</button><button class="opt" data-shift="60">1 hour later</button><button class="opt danger-opt" data-skip="1">Skip the next stop</button></div>`,
+    (close) => document.querySelectorAll("#dialogBody [data-shift],#dialogBody [data-skip]").forEach((b) => (b.onclick = async () => {
+      close();
+      const plan = structuredClone(S.data.trip.plan);
+      const items = dayItems(plan.days[di], di).map((x) => ({ ...x }));
+      const now = nowMin();
+      if (b.dataset.shift) { for (const it of items) if (it.start + (it.dur || 0) > now && !it.locked) it.start += +b.dataset.shift; }
+      else {
+        const k = items.findIndex((i) => i.start > now && !i.locked);
+        if (k < 0) return toast("Nothing left to skip.");
+        const [gone] = items.splice(k, 1);
+        if (gone.type === "place") plan.unplaced = [...new Set([...(plan.unplaced || []), gone.placeId])];
+        const rest = recomputeTimes(items.slice(k), { base: items[k - 1] ? null : S.data.trip.base, window: { start: items[k - 1] ? items[k - 1].start + items[k - 1].dur : now, end: winFor(di).end }, prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+        items.splice(k, items.length - k, ...rest);
+      }
+      plan.days[di].items = items;
+      await savePlan(plan, `Day ${di + 1} updated for everyone`);
+    })));
+}
+
+async function savePlan(plan, msg) {
+  for (const d of plan.days) if (Array.isArray(d.items)) d.stops = d.items.filter((i) => i.type === "place").map((i) => i.placeId);
+  plan.version = 2;
+  await busy(null, async () => { await S.store.savePlan(S.tripId, plan); await reload(); if (msg) toast(msg); });
+}
+
+// Rain forecast for trip days (Open-Meteo, up to 16 days ahead).
+async function loadRain() {
+  const t = S.data.trip;
+  if (!t.startDate || !t.plan) return null;
+  const key = `${S.tripId}|${t.startDate}|${t.days}`;
+  if (S.rain?.key === key) return S.rain.byDay;
+  const loc = t.base || t.center && { lat: t.center[0], lon: t.center[1] };
+  if (!loc) return null;
+  const [y, m, d] = t.startDate.split("-").map(Number);
+  const start = new Date(y, m - 1, d), end = new Date(y, m - 1, d + t.days - 1);
+  const limit = new Date(); limit.setDate(limit.getDate() + 15);
+  const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+  if (start > limit || end < today0) { S.rain = { key, byDay: null }; return null; }
+  const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&daily=precipitation_probability_max&timezone=auto&start_date=${iso(start < today0 ? today0 : start)}&end_date=${iso(end > limit ? limit : end)}`);
+    const dj = await r.json();
+    const byDay = Array.from({ length: t.days }, (_, i) => { const k = iso(new Date(y, m - 1, d + i)); const j = dj.daily?.time?.indexOf(k); return j >= 0 ? dj.daily.precipitation_probability_max[j] : null; });
+    S.rain = { key, byDay };
+    return byDay;
+  } catch { S.rain = { key, byDay: null }; return null; }
+}
+
 function renderPlan() {
   const { trip, places } = S.data;
+  const pr = prefsNow();
   document.querySelectorAll("#tab-plan .org-only").forEach((el) => (el.hidden = !isOrg()));
   $("planOrgNote").hidden = isOrg();
-  $("planOrgNote").textContent = `${orgName()} made this trip, so they set the stay and make the plan. You can add places and vote to shape it.`;
+  $("planOrgNote").textContent = `${orgName()} made this trip, so they set the stay and make the plan. You can vote on places, say who's coming each day and comment on days.`;
   $("baseName").textContent = trip.base ? trip.base.name : "Not set yet";
   const stays = places.filter((p) => p.category === "stay");
   $("stayChips").innerHTML = stays.map((s) => `<button class="chip" data-stay="${esc(s.id)}">Stay at ${esc(s.name)}</button>`).join("");
   $("stayChips").hidden = !stays.length || !isOrg();
   $("inclUndecided").checked = !!trip.plan?.includeUndecided;
+  $("todayBox").innerHTML = todayCardHtml(); wireToday($("todayBox"));
+  $("prefsBox").innerHTML = `<div class="prefs-sum"><div><small>How you travel</small><b>${esc({ relaxed: "Relaxed", normal: "Normal pace", packed: "Packed" }[pr.pace])} · ${esc(pr.start)}–${esc(pr.end)} · ${esc(MODE_LABEL[pr.mode])}</b>
+      <span>${pr.shortEnds ? "Shorter first and last day" : "Full first and last day"}${pr.breakAfternoon ? " · afternoon break" : ""}${Object.keys(pr.pins).length ? ` · ${Object.keys(pr.pins).length} pinned` : ""}${Object.keys(pr.themes).length ? ` · ${Object.keys(pr.themes).length} themed day${Object.keys(pr.themes).length > 1 ? "s" : ""}` : ""}</span></div>
+      ${isOrg() ? `<button class="btn ghost" id="prefsEdit">Change</button>` : ""}</div>`;
+  $("prefsEdit")?.addEventListener("click", editPrefs);
   const plan = trip.plan;
+  $("planShare").hidden = !plan;
+  $("unplacedBox").innerHTML = "";
+  $("wxBox").innerHTML = "";
   if (!plan) {
-    $("planGrid").innerHTML = `<div class="empty-state"><b>No plan yet</b>${isOrg() ? "Vote on places, then tap Make the plan." : `Vote on places. ${esc(orgName())} will make the plan.`} It splits the places that are in across ${trip.days} day${trip.days > 1 ? "s" : ""} by area and orders each day for the shortest drive.</div>`;
+    $("planGrid").innerHTML = `<div class="empty-state"><b>No plan yet</b>${isOrg() ? "Vote on places, then tap Make the plan." : `Vote on places. ${esc(orgName())} will make the plan.`} The most-voted places go first, each day mixes types at the right time of day (sights in the morning, beaches toward sunset, nightlife after dark), and travel stays short.</div>`;
     return;
   }
   const byId = new Map(places.map((p) => [p.id, p]));
-  const planned = new Set(plan.days.flatMap((d) => d.stops));
-  const fresh = planCandidates(plan.includeUndecided).filter((p) => !planned.has(p.id));
+  const planned = new Set(plan.days.flatMap((d) => d.stops || []));
+  const fresh = planCandidates(plan.includeUndecided).filter((p) => !planned.has(p.id) && !(plan.unplaced || []).includes(p.id));
   const gone = [...planned].filter((id) => !byId.has(id)).length;
   const stale = fresh.length || gone || plan.days.length !== trip.days;
   $("planMsg").hidden = !stale;
   $("planMsg").className = "msg";
-  if (stale) $("planMsg").textContent = `${fresh.length ? `${fresh.length} new place${fresh.length > 1 ? "s are" : " is"} in since this plan. ` : ""}${gone ? "Some planned places were removed. " : ""}${plan.days.length !== trip.days ? "The number of days changed. " : ""}${isOrg() ? "Tap Make the plan to update it." : `${orgName()} can update it.`}`;
+  if (stale) $("planMsg").textContent = `${fresh.length ? `${fresh.length} new place${fresh.length > 1 ? "s are" : " is"} in since this plan. ` : ""}${gone ? "Some planned places were removed. " : ""}${plan.days.length !== trip.days ? "The number of days changed. " : ""}${isOrg() ? "Tap Make the plan to update it. Locked stops and your own items stay." : `${orgName()} can update it.`}`;
+  const fb = S.data.feedback || [];
+  const rain = S.rain?.byDay;
   $("planGrid").innerHTML = plan.days.map((d, di) => {
-    const stops = d.stops.map((id) => byId.get(id)).filter(Boolean);
+    const items = dayItems(d, di);
+    const stops = items.filter((i) => i.type === "place").map((i) => byId.get(i.placeId)).filter(Boolean);
     const lead = stops[0];
-    return `<article class="gcard" data-day="${di}" style="--i:${di}">
-      <div class="art">${sceneSvg(lead ? lead.category : "other", `day${di}${lead?.id || ""}`)}</div>
-      <h3>Day ${di + 1}</h3>
+    const warns = dayWarnings(items, winFor(di), { placeOf: placeOfForWarn });
+    const ups = fb.filter((f) => f.day === di && f.kind === "up").length, downs = fb.filter((f) => f.day === di && f.kind === "down").length, comments = fb.filter((f) => f.day === di && f.kind === "comment").length;
+    const att = d.attendees;
+    return `<article class="gcard day-card" data-day="${di}" style="--i:${di}">
+      ${warns.length ? `<span class="pill warn-pill" title="${esc(warns.join("\n"))}">${warns.length} to check</span>` : ""}
+      ${rain?.[di] != null ? `<span class="rain-pill ${rain[di] >= 60 ? "wet" : ""}" title="Chance of rain">${rain[di]}% rain</span>` : ""}
+      <div class="art">${lead ? placeArt(lead) : sceneSvg("other", `day${di}`)}</div>
+      <h3>Day ${di + 1}${d.theme && THEMES[d.theme] ? ` <small class="theme-tag">${esc(THEMES[d.theme])}</small>` : ""}</h3>
+      <div class="small">${I.cal}${esc(dayDate(di) || "")}${items.length ? `${dayDate(di) ? " · " : ""}${fromMin(items[0].start)}–${fromMin(dayEnd(items))}` : ""}</div>
       <div class="small">${stops.length ? esc(stops.slice(0, 2).map((s) => s.name).join(", ") + (stops.length > 2 ? ` +${stops.length - 2}` : "")) : "Free day"}</div>
-      <div class="small">${I.cal}${esc(dayDate(di) || `${stops.length} stop${stops.length === 1 ? "" : "s"}`)}${stops.length ? ` · ${fmtMin(d.minutes)}` : ""}</div>
-      <button class="show" data-day-open="${di}">Show details</button>
+      <div class="small day-meta">${ups ? `<span>👍 ${ups}</span>` : ""}${downs ? `<span>👎 ${downs}</span>` : ""}${comments ? `<span>💬 ${comments}</span>` : ""}${att && att.length < S.data.members.length ? `<span>${att.length} coming</span>` : ""}</div>
+      <button class="show" data-day-open="${di}">Open day</button>
     </article>`;
   }).join("");
+
+  const un = (plan.unplaced || []).map((id) => byId.get(id)).filter(Boolean).filter((p) => !planned.has(p.id));
+  if (un.length) {
+    $("unplacedBox").innerHTML = `<div class="sec-head"><h2 class="h1">Didn't fit</h2><span class="hint" style="margin:0">${un.length} place${un.length > 1 ? "s" : ""}</span></div>
+      <p class="hint">Lowest-voted places that didn't fit your pace and hours.${isOrg() ? " Add one to a day, or switch to a faster pace." : ""}</p>
+      <ul class="unplaced">${un.map((p) => { const t = tally(p.id, S.data.votes); return `<li><div class="mini-art">${placeArt(p)}</div><div class="grow"><b>${esc(p.name)}</b><span>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes, ${t.no} no</span></div>
+        ${isOrg() ? `<select data-addto="${esc(p.id)}" aria-label="Add ${esc(p.name)} to a day"><option value="">Add to…</option>${plan.days.map((_, j) => `<option value="${j}">Day ${j + 1}</option>`).join("")}</select>` : ""}</li>`; }).join("")}</ul>`;
+    $("unplacedBox").querySelectorAll("[data-addto]").forEach((sel) => (sel.onchange = () => sel.value !== "" && addPlaceToDay(sel.dataset.addto, +sel.value)));
+  }
+  // Rain: load once, then suggest swaps.
+  loadRain().then((byDay) => {
+    if (!byDay || S.tab !== "plan") return;
+    if (!rain && byDay.some((x) => x != null)) { renderPlan(); return; }
+    if (!isOrg()) return;
+    const swaps = weatherSwaps(plan.days.map((d, i) => ({ items: dayItems(d, i) })), byDay, placeById);
+    $("wxBox").innerHTML = swaps.map((s) => `<div class="wx-card"><b>Rain likely on Day ${s.wet + 1} (${s.rain}%)</b><span>It's mostly outdoors. Day ${s.dry + 1} looks drier (${s.dryRain}%).</span>
+      <button class="btn ghost" data-swap="${s.wet},${s.dry}">Swap Day ${s.wet + 1} and Day ${s.dry + 1}</button></div>`).join("");
+    $("wxBox").querySelectorAll("[data-swap]").forEach((b) => (b.onclick = () => { const [a, c] = b.dataset.swap.split(",").map(Number); swapDays(a, c); }));
+  });
+}
+
+function editPrefs() {
+  const pr = prefsNow();
+  dialog(`<h2 class="h1 dlg-title">How do you like to travel?</h2><p class="dlg-text">Make the plan uses these. Pins and themed days are set on each place and day.</p>
+    <form id="prefsForm" class="exp-form">
+      <div class="fl">Pace</div><div class="seg wide" id="pPace">${[["relaxed", "Relaxed · 3 a day"], ["normal", "Normal · 5"], ["packed", "Packed · 7"]].map(([k, v]) => `<button type="button" data-v="${k}" class="${pr.pace === k ? "on" : ""}">${v}</button>`).join("")}</div>
+      <div class="row2" style="margin-top:12px"><label>Start the day <input type="time" id="pStart" value="${esc(pr.start)}"></label><label>Wrap up by <input type="time" id="pEnd" value="${esc(pr.end)}"></label></div>
+      <div class="fl">Getting around</div><div class="seg wide" id="pMode">${Object.entries(MODE_LABEL).map(([k, v]) => `<button type="button" data-v="${k}" class="${pr.mode === k ? "on" : ""}">${v}</button>`).join("")}</div>
+      <label class="switch" style="margin-top:14px"><input type="checkbox" id="pEnds" ${pr.shortEnds ? "checked" : ""}><span></span>Shorter first and last day (arriving and leaving)</label>
+      <label class="switch"><input type="checkbox" id="pBreak" ${pr.breakAfternoon ? "checked" : ""}><span></span>Afternoon break at the stay</label>
+      <button class="btn orange big" type="submit">Save</button>
+    </form>`, (close) => {
+    const pick = (id) => $(id).querySelector(".on")?.dataset.v;
+    for (const id of ["pPace", "pMode"]) $(id).onclick = (e) => { const b = e.target.closest("[data-v]"); if (!b) return; $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); };
+    $("prefsForm").onsubmit = (e) => {
+      e.preventDefault();
+      const next = { ...pr, pace: pick("pPace"), mode: pick("pMode"), start: $("pStart").value || "09:00", end: $("pEnd").value || "21:30", shortEnds: $("pEnds").checked, breakAfternoon: $("pBreak").checked };
+      busy(e.submitter, async () => { await S.store.updateTrip(S.tripId, { prefs: next }); close(); await reload(); toast(S.data.trip.plan ? "Saved. Tap Make the plan to apply it." : "Saved"); });
+    };
+  });
+}
+async function savePrefsPatch(patch, msg) {
+  const pr = prefsNow();
+  await busy(null, async () => { await S.store.updateTrip(S.tripId, { prefs: { ...pr, ...patch } }); await reload(); if (msg) toast(msg); });
 }
 
 async function setBase(base) {
@@ -588,14 +773,15 @@ async function routeDay(stops) {
   const b = S.data.trip.base;
   const pts = b ? [b, ...stops, b] : stops;
   if (pts.length < 2) return { km: 0, minutes: 0, geometry: pts.map((p) => [p.lat, p.lon]), estimated: false };
-  try {
-    const r = await routeThrough(pts);
-    return { km: r.km, minutes: r.minutes, geometry: thin(r.geometry), estimated: false };
-  } catch {
-    let km = 0;
-    for (let i = 1; i < pts.length; i++) km += haversineKm(pts[i - 1], pts[i]);
-    return { ...estimateDrive(km), geometry: pts.map((p) => [p.lat, p.lon]), estimated: true };
+  if (prefsNow().mode === "drive") {
+    try {
+      const r = await routeThrough(pts);
+      return { km: r.km, minutes: r.minutes, geometry: thin(r.geometry), estimated: false };
+    } catch {}
   }
+  let km = 0;
+  for (let i = 1; i < pts.length; i++) km += haversineKm(pts[i - 1], pts[i]);
+  return { ...estimateDrive(km), geometry: pts.map((p) => [p.lat, p.lon]), estimated: prefsNow().mode === "drive" };
 }
 async function buildPlan() {
   const incl = $("inclUndecided").checked;
@@ -607,34 +793,85 @@ async function buildPlan() {
     msg.textContent = incl ? "Add some places first." : "No places are in yet. Vote on places, or turn on Include undecided places.";
     msg.hidden = false; return;
   }
-  const b = S.data.trip.base;
-  const origin = b || { lat: cands.reduce((s, p) => s + p.lat, 0) / cands.length, lon: cands.reduce((s, p) => s + p.lon, 0) / cands.length };
-  let matrix;
-  try { matrix = await travelMatrix([origin, ...cands]); } catch { matrix = matrixFromPoints([origin, ...cands]); }
-  const days = planDays({ base: b, places: cands, days: S.data.trip.days, matrix });
-  const byId = new Map(cands.map((p) => [p.id, p]));
-  const out = [];
-  for (const d of days) out.push({ stops: d.stops, ...(await routeDay(d.stops.map((id) => byId.get(id)))) });
-  await S.store.savePlan(S.tripId, { builtAt: new Date().toISOString(), builtBy: S.me, includeUndecided: incl, days: out });
+  const t = S.data.trip, pr = prefsNow(), b = t.base;
+  const withVotes = cands.map((p) => { const v = tally(p.id, S.data.votes); return { ...p, yes: v.yes, no: v.no }; });
+  // Road times when driving (one table call), straight-line estimates otherwise.
+  let travel = travelFn();
+  if (pr.mode === "drive") {
+    const origin = b || { lat: withVotes.reduce((s, p) => s + p.lat, 0) / withVotes.length, lon: withVotes.reduce((s, p) => s + p.lon, 0) / withVotes.length };
+    try {
+      const m = await travelMatrix([origin, ...withVotes]);
+      const idx = new Map(withVotes.map((p, i) => [p.id, i + 1]));
+      const key = (x) => (x === b || !x?.id ? 0 : idx.get(x.id));
+      travel = (x, y) => { const i = key(x), j = key(y); return i != null && j != null && m[i]?.[j] < 1e5 ? travelMinutes(x, y, "drive", m[i][j]) : travelMinutes(x, y, "drive"); };
+    } catch {}
+  }
+  // Keep what the organizer set by hand: locked stops and their own items.
+  const old = t.plan;
+  const keep = {};
+  (old?.days || []).forEach((d, i) => {
+    if (i >= t.days || !Array.isArray(d.items)) return;
+    const k = d.items.filter((x) => (x.locked && (x.type === "custom" || placeById(x.placeId))) || (x.type === "custom" && !x.auto));
+    if (k.length) keep[i] = k.map((x) => ({ ...x, locked: true }));
+  });
+  const res = planItinerary({ places: withVotes, base: b, days: t.days, prefs: pr, keep, travel });
+  const days = [];
+  for (let i = 0; i < res.days.length; i++) {
+    const d = res.days[i];
+    days.push({ ...d, attendees: old?.days?.[i]?.attendees || null, ...(await routeDay(d.stops.map(placeById).filter(Boolean))) });
+  }
+  await S.store.savePlan(S.tripId, { version: 2, builtAt: new Date().toISOString(), builtBy: S.me, includeUndecided: incl, unplaced: res.unplaced, days });
   await reload();
   msg.className = "msg ok";
-  msg.textContent = `Planned ${cands.length} place${cands.length > 1 ? "s" : ""} over ${S.data.trip.days} day${S.data.trip.days > 1 ? "s" : ""}.`;
+  const n = days.reduce((s, d) => s + d.stops.length, 0);
+  msg.textContent = `Planned ${n} place${n === 1 ? "" : "s"} over ${t.days} day${t.days > 1 ? "s" : ""}${res.unplaced.length ? `. ${res.unplaced.length} didn't fit, listed below.` : "."}`;
   msg.hidden = false;
 }
-async function moveStop(placeId, toDay) {
+
+// Edit helpers (organizer). Each edit recalculates times and saves for everyone.
+function retime(items, di) {
+  return recomputeTimes(items, { base: S.data.trip.base, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+}
+async function editDay(di, fn, msg) {
   const plan = structuredClone(S.data.trip.plan);
-  const from = plan.days.findIndex((d) => d.stops.includes(placeId));
-  if (from < 0 || from === toDay) return;
-  plan.days[from].stops = plan.days[from].stops.filter((id) => id !== placeId);
-  plan.days[toDay].stops.push(placeId);
-  const b = S.data.trip.base;
-  for (const di of [from, toDay]) {
-    const ps = plan.days[di].stops.map(placeById).filter(Boolean);
-    const m = matrixFromPoints([b || ps[0] || { lat: 0, lon: 0 }, ...ps]);
-    plan.days[di].stops = orderDay(ps.map((_, i) => i + 1), (i, j) => m[i][j], !!b).map((i) => ps[i - 1].id);
-    Object.assign(plan.days[di], await routeDay(plan.days[di].stops.map(placeById)));
+  plan.days.forEach((d, i) => { if (!Array.isArray(d.items)) d.items = dayItems(d, i); });
+  const extra = fn(plan) || [];
+  for (const i of new Set([di, ...extra])) {
+    plan.days[i].items = retime(plan.days[i].items, i);
+    Object.assign(plan.days[i], await routeDay(plan.days[i].items.filter((x) => x.type === "place").map((x) => placeById(x.placeId)).filter(Boolean)));
   }
-  await busy(null, async () => { await S.store.savePlan(S.tripId, plan); await reload(); toast(`Moved to Day ${toDay + 1}`); });
+  await savePlan(plan, msg);
+}
+function addPlaceToDay(placeId, di) {
+  editDay(di, (plan) => {
+    plan.days.forEach((d) => { d.items = d.items.filter((x) => x.placeId !== placeId); });
+    plan.unplaced = (plan.unplaced || []).filter((x) => x !== placeId);
+    const p = placeById(placeId);
+    plan.days[di].items.push({ id: `p-${placeId}`, type: "place", placeId, dur: DURATION[p?.category] ?? 60 });
+    return plan.days.map((_, i) => i).filter((i) => i !== di);
+  }, `Added to Day ${di + 1}`);
+}
+function swapDays(a, b) {
+  editDay(a, (plan) => {
+    const keepA = { attendees: plan.days[a].attendees }, keepB = { attendees: plan.days[b].attendees };
+    [plan.days[a], plan.days[b]] = [{ ...plan.days[b], ...keepA }, { ...plan.days[a], ...keepB }];
+    for (const d of [plan.days[a], plan.days[b]]) d.items = d.items.map((x) => ({ ...x, locked: x.type === "custom" ? x.locked : false }));
+    return [b];
+  }, `Swapped Day ${a + 1} and Day ${b + 1}`);
+}
+
+function printPlan() {
+  const { trip } = S.data, plan = trip.plan;
+  $("printView").innerHTML = `<h1>${esc(trip.name)}</h1><p class="pv-sub">${esc(trip.destination)} · ${esc(tripDates())}${trip.base ? ` · Staying at ${esc(trip.base.name)}` : ""}</p>` +
+    plan.days.map((d, i) => { const items = dayItems(d, i); return `<section><h2>Day ${i + 1}${dayDate(i) ? ` · ${esc(dayDate(i, { weekday: "long", day: "numeric", month: "long" }))}` : ""}${d.theme && THEMES[d.theme] ? ` <small>${esc(THEMES[d.theme])}</small>` : ""}</h2>
+      ${items.length ? `<table>${items.map((it) => `<tr><td class="t">${fromMin(it.start)}</td><td><b>${esc(itemName(it))}</b>${it.type === "place" && placeById(it.placeId)?.address ? `<br><span>${esc(placeById(it.placeId).address)}</span>` : ""}${it.with?.length ? `<br><span>Only ${esc(it.with.join(", "))}</span>` : ""}${it.note ? `<br><em>${esc(it.note)}</em>` : ""}</td><td class="d">${fmtDur(it.dur || 0)}</td></tr>`).join("")}</table>` : "<p>Free day</p>"}</section>`; }).join("") +
+    `<p class="pv-foot">Made with Roamies · ${esc(location.host)}</p>`;
+  window.print();
+}
+async function copyPlanText() {
+  const txt = itineraryText({ trip: S.data.trip, plan: { days: S.data.trip.plan.days.map((d, i) => ({ ...d, items: dayItems(d, i) })) }, placeOf: placeById, dayLabel: (i) => dayDate(i) });
+  try { await navigator.clipboard.writeText(txt); toast("Itinerary copied. Paste it in your group chat."); }
+  catch { dialog(`<h2 class="h1 dlg-title">Copy the itinerary</h2><textarea class="copy-area" readonly>${esc(txt)}</textarea>`); }
 }
 
 // ---- detail page: a day ---------------------------------------------------------------------------
@@ -647,8 +884,13 @@ function renderDayPage(di, refresh) {
   const d = plan?.days[di];
   if (!d) return closePage();
   const b = S.data.trip.base;
-  const stops = d.stops.map(placeById).filter(Boolean);
+  const org = isOrg();
+  const items = dayItems(d, di);
+  const stops = items.filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter(Boolean);
   const color = DAY_COLORS[di % DAY_COLORS.length];
+  const win = winFor(di);
+  const warns = dayWarnings(items, win, { placeOf: placeOfForWarn });
+  const pr = prefsNow();
   $("pageHeart").hidden = true;
   if (!refresh || !$("dayMap")) {
     $("pageHero").innerHTML = `<div class="hero-map" id="dayMap"></div>`;
@@ -661,28 +903,138 @@ function renderDayPage(di, refresh) {
       setTimeout(() => { m.invalidateSize(); fitTo(m, d.geometry?.length > 1 ? d.geometry : pts, S.data.trip); }, 60);
     }
   }
-  const link = !stops.length ? null
-    : b ? googleDirectionsLink(b, [...stops, b])
-    : stops.length > 1 ? googleDirectionsLink(stops[0], stops.slice(1)) : googleDirectionsLink(null, stops);
+  const link = !stops.length ? null : b ? googleDirectionsLink(b, [...stops, b]) : stops.length > 1 ? googleDirectionsLink(stops[0], stops.slice(1)) : googleDirectionsLink(null, stops);
+  const travelTotal = items.reduce((s, i) => s + (i.travel || 0), 0);
+  const members = S.data.members.map((m) => m.name);
+  const att = d.attendees || members;
+  const meComing = att.includes(S.me);
+  const fb = (S.data.feedback || []).filter((f) => f.day === di);
+  const ups = fb.filter((f) => f.kind === "up"), downs = fb.filter((f) => f.kind === "down"), comments = fb.filter((f) => f.kind === "comment").reverse();
+  const mine = fb.find((f) => f.author === S.me && f.kind !== "comment")?.kind;
+  let num = 0;
   $("pageBody").innerHTML = `
     <h2 class="title">Day ${di + 1}</h2>
     <div class="place-line">${I.pin}${esc(S.data.trip.destination)}${dayDate(di) ? ` · ${esc(dayDate(di, { weekday: "long", day: "numeric", month: "long" }))}` : ""}</div>
-    <div class="stats" style="--day:${color}">${stops.length ? `<span><i style="background:${color}"></i>${stops.length} stop${stops.length > 1 ? "s" : ""}</span><span>${fmtMin(d.minutes)} driving</span><span>${fmtKm(d.km)}</span>` : `<span>Free day</span>`}</div>
-    ${d.estimated ? `<p class="est">Drive times are estimates because the route service didn't answer.</p>` : ""}
-    ${b ? `<p class="desc" style="margin-top:12px">Starts and ends at ${esc(b.name)}.</p>` : ""}
-    ${stops.length ? `<h3 class="list-title">Stops in order</h3>` : `<p class="desc" style="margin-top:14px">Nothing planned. Move a place here from another day, or enjoy the break.</p>`}
-    <ol class="stops">${stops.map((s, i) => `<li style="--i:${i}">
-      <span class="num" style="background:${color}">${i + 1}</span>
-      <div class="mini-art">${sceneSvg(s.category, s.id)}</div>
-      <button class="nm" data-place="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(CATEGORIES[s.category] || "Place")}</small></button>
-      ${!isOrg() ? "" : `<label class="move"><span>Move to</span><select data-move="${esc(s.id)}" aria-label="Move ${esc(s.name)} to another day">${plan.days.map((_, j) => `<option value="${j}" ${j === di ? "selected" : ""}>Day ${j + 1}</option>`).join("")}</select></label>`}
-    </li>`).join("")}</ol>
-    ${link ? `<a class="btn orange big maps-btn" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}`;
-  $("pageBody").querySelectorAll("[data-place]").forEach((el) => (el.onclick = () => openPlace(el.dataset.place)));
-  $("pageBody").querySelectorAll("select[data-move]").forEach((sel) => (sel.onchange = async () => {
-    await moveStop(sel.dataset.move, +sel.value);
-    if (S.page?.type === "day") { $("pageHero").innerHTML = ""; renderDayPage(di, false); }
-  }));
+    <div class="stats">${items.length ? `<span><i style="background:${color}"></i>${fromMin(items[0].start)}–${fromMin(dayEnd(items))}</span><span>${stops.length} stop${stops.length === 1 ? "" : "s"}</span><span>${fmtDur(travelTotal)} ${pr.mode === "walk" ? "walking" : pr.mode === "transit" ? "in transit" : "driving"}</span>` : `<span>Free day</span>`}</div>
+    ${org ? `<div class="theme-row"><label>Theme <select id="dTheme"><option value="">No theme</option>${Object.entries(THEMES).map(([k, v]) => `<option value="${k}" ${pr.themes[di] === k ? "selected" : ""}>${v}</option>`).join("")}</select></label><span class="hint" style="margin:0">Used next time you tap Make the plan</span></div>`
+      : d.theme && THEMES[d.theme] ? `<p class="desc">${esc(THEMES[d.theme])}</p>` : ""}
+    ${warns.length ? `<ul class="warns">${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    <div class="att">
+      <div class="att-head"><b>Who's coming</b><span class="hint" style="margin:0">${att.length} of ${members.length}</span>
+        <button class="btn ${meComing ? "ghost" : "orange"} sm-btn" id="meAtt">${meComing ? "I can't make it" : "I'm coming"}</button></div>
+      <div class="att-list">${members.map((n) => `<button class="att-chip ${att.includes(n) ? "on" : ""}" data-att="${esc(n)}" ${org || n === S.me ? "" : "disabled"} title="${att.includes(n) ? "Coming" : "Not coming"}">${avatar(n, "xs")}<span>${esc(n === S.me ? "You" : n)}</span></button>`).join("")}</div>
+      ${d.attendees && d.attendees.length < members.length ? `<p class="hint small">Expenses dated this day split between these people by default.</p>` : ""}
+    </div>
+    <div class="tl-head"><h3 class="list-title" style="margin:0">Timeline</h3>${org && items.length ? `<button class="link" id="dRetime">Recalculate times</button>` : ""}</div>
+    ${b && items.length ? `<p class="tl-edge">${fromMin(items[0].start - (items[0].travel || 0))} · leave ${esc(b.name)}</p>` : ""}
+    <ol class="timeline">${items.map((it, k) => {
+      const p = it.type === "place" ? placeById(it.placeId) : null;
+      if (it.type === "place" && !p) return "";
+      const n = it.type === "place" ? ++num : null;
+      return `${it.travel ? `<li class="tl-travel"><span class="tv-ic">${MODE_ICON[pr.mode]}</span>${fmtDur(it.travel)}</li>` : ""}
+      <li class="tl-item ${it.locked ? "locked" : ""}" data-k="${k}" style="--i:${k}">
+        <div class="tl-time">${org ? `<input type="time" value="${fromMin(it.start)}" data-time="${k}" aria-label="Start time">` : `<b>${fromMin(it.start)}</b>`}<small>${fmtDur(it.dur || 0)}</small></div>
+        <div class="tl-dot" style="--c:${color}">${n ? n : ""}</div>
+        <div class="tl-body">
+          <div class="tl-main">
+            ${p ? `<div class="mini-art">${placeArt(p)}</div>` : kindIcon(it.kind)}
+            <div class="grow">${p ? `<button class="nm" data-place="${esc(p.id)}"><b>${esc(p.name)}</b></button><small>${esc(CATEGORIES[p.category] || "Place")}</small>` : `<b>${esc(it.title)}</b><small>${esc(CUSTOM_KINDS[it.kind] || "")}${it.auto ? " · suggested" : ""}</small>`}
+              ${it.with?.length ? `<span class="with-tag">Only ${esc(it.with.join(", "))}</span>` : ""}
+              ${it.locked ? `<span class="lock-tag">Locked</span>` : ""}</div>
+            ${p ? `<a class="round sm-round" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open ${esc(p.name)} in Google Maps" href="${esc(googleSearchLink(p, S.data.trip.destination))}"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></a>` : ""}
+          </div>
+          ${org ? `<input class="tl-note" data-note="${k}" placeholder="Add a note (book a table, carry cash…)" maxlength="200" value="${esc(it.note || "")}">` : it.note ? `<p class="tl-note-text">${esc(it.note)}</p>` : ""}
+          ${org ? `<div class="tl-tools">
+            <button class="tool" data-up="${k}" ${k === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button class="tool" data-down="${k}" ${k === items.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
+            <select class="tool" data-dur="${k}" aria-label="How long">${[15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300].concat(it.dur || []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === it.dur ? "selected" : ""}>${fmtDur(v)}</option>`).join("")}</select>
+            <button class="tool ${it.locked ? "on" : ""}" data-lock="${k}">${it.locked ? "Unlock" : "Lock time"}</button>
+            <button class="tool" data-with="${k}">Who</button>
+            ${plan.days.length > 1 ? `<select class="tool" data-moveto="${k}" aria-label="Move to another day"><option value="">Move to…</option>${plan.days.map((_, j) => (j === di ? "" : `<option value="${j}">Day ${j + 1}</option>`)).join("")}</select>` : ""}
+            <button class="tool danger-tool" data-del="${k}">${it.type === "place" ? "Remove" : "Delete"}</button>
+          </div>` : ""}
+        </div>
+      </li>`; }).join("")}</ol>
+    ${b && items.length ? `<p class="tl-edge">${fromMin(dayEnd(items))} · head back to ${esc(b.name)}</p>` : ""}
+    ${!items.length ? `<p class="desc" style="margin-top:6px">Nothing planned yet.</p>` : ""}
+    ${org ? `<button class="btn ghost big" id="dAdd" style="margin-top:12px">+ Add to this day</button>` : ""}
+    ${link ? `<a class="btn orange big maps-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}
+    <div class="fb">
+      <h3 class="list-title">What does the group think?</h3>
+      <div class="fb-votes"><button class="fb-btn ${mine === "up" ? "on" : ""}" data-fb="up">👍 Looks good <b>${ups.length}</b></button><button class="fb-btn ${mine === "down" ? "on" : ""}" data-fb="down">👎 Needs changes <b>${downs.length}</b></button></div>
+      ${ups.length || downs.length ? `<p class="hint small">${ups.length ? `👍 ${esc(ups.map((f) => f.author).join(", "))}` : ""}${ups.length && downs.length ? " · " : ""}${downs.length ? `👎 ${esc(downs.map((f) => f.author).join(", "))}` : ""}</p>` : ""}
+      <ul class="comments">${comments.map((c) => `<li>${avatar(c.author, "xs")}<div class="grow"><b>${esc(c.author)}</b><p>${esc(c.text)}</p></div>${org || c.author === S.me ? `<button class="link danger-link" data-fbdel="${esc(c.id)}" aria-label="Delete comment">Delete</button>` : ""}</li>`).join("")}</ul>
+      <form id="fbForm" class="copy-row" autocomplete="off"><input id="fbText" class="pill-input plain" maxlength="500" placeholder="${org ? "Reply to the group…" : "Suggest a change, like swap Day 2 and 3…"}"><button class="btn orange" type="submit">Post</button></form>
+    </div>`;
+
+  const body = $("pageBody");
+  body.querySelectorAll("[data-place]").forEach((el) => (el.onclick = () => openPlace(el.dataset.place)));
+  // attendance
+  $("meAtt").onclick = () => setAttendance(di, S.me, !meComing);
+  body.querySelectorAll("[data-att]").forEach((c) => (c.onclick = () => setAttendance(di, c.dataset.att, !att.includes(c.dataset.att))));
+  // feedback
+  body.querySelectorAll("[data-fb]").forEach((bt) => (bt.onclick = () => busy(bt, async () => { await S.store.addFeedback(S.tripId, { day: di, kind: bt.dataset.fb, author: S.me }); await reload(); })));
+  body.querySelectorAll("[data-fbdel]").forEach((bt) => (bt.onclick = () => busy(bt, async () => { await S.store.deleteFeedback(S.tripId, bt.dataset.fbdel); await reload(); })));
+  $("fbForm").onsubmit = (e) => { e.preventDefault(); const v = $("fbText").value.trim(); if (!v) return; busy(e.submitter, async () => { await S.store.addFeedback(S.tripId, { day: di, kind: "comment", text: v, author: S.me }); await reload(); toast("Posted"); }); };
+  if (!org) return;
+  // organizer editing
+  $("dTheme").onchange = (e) => { const th = { ...prefsNow().themes }; if (e.target.value) th[di] = e.target.value; else delete th[di]; savePrefsPatch({ themes: th }, e.target.value ? `Day ${di + 1} is a ${THEMES[e.target.value]}. Tap Make the plan to fill it.` : "Theme removed"); };
+  $("dRetime")?.addEventListener("click", () => editDay(di, () => {}, "Times recalculated"));
+  $("dAdd").onclick = () => addToDayDialog(di);
+  const at = (k) => (fn) => editDay(di, (pl) => fn(pl.days[di].items, pl));
+  body.querySelectorAll("[data-up]").forEach((x) => (x.onclick = () => at(+x.dataset.up)((its) => { const k = +x.dataset.up; [its[k - 1], its[k]] = [its[k], its[k - 1]]; })));
+  body.querySelectorAll("[data-down]").forEach((x) => (x.onclick = () => at(+x.dataset.down)((its) => { const k = +x.dataset.down; [its[k + 1], its[k]] = [its[k], its[k + 1]]; })));
+  body.querySelectorAll("[data-dur]").forEach((x) => (x.onchange = () => at(0)((its) => { its[+x.dataset.dur].dur = +x.value; })));
+  body.querySelectorAll("[data-lock]").forEach((x) => (x.onclick = () => at(0)((its) => { const it = its[+x.dataset.lock]; it.locked = !it.locked; })));
+  body.querySelectorAll("[data-time]").forEach((x) => (x.onchange = () => { if (!x.value) return; at(0)((its) => { const it = its[+x.dataset.time]; it.start = toMin(x.value); it.locked = true; its.sort((a, b2) => (a.locked && b2.locked ? a.start - b2.start : 0)); }); }));
+  body.querySelectorAll("[data-note]").forEach((x) => (x.onchange = () => at(0)((its) => { its[+x.dataset.note].note = x.value.trim(); })));
+  body.querySelectorAll("[data-del]").forEach((x) => (x.onclick = () => at(0)((its, pl) => { const [g] = its.splice(+x.dataset.del, 1); if (g.type === "place") pl.unplaced = [...new Set([...(pl.unplaced || []), g.placeId])]; })));
+  body.querySelectorAll("[data-moveto]").forEach((x) => (x.onchange = () => { if (x.value === "") return; const to = +x.value; editDay(di, (pl) => { const [g] = pl.days[di].items.splice(+x.dataset.moveto, 1); pl.days[to].items.push({ ...g, locked: false }); return [to]; }, `Moved to Day ${to + 1}`); }));
+  body.querySelectorAll("[data-with]").forEach((x) => (x.onclick = () => whoDialog(di, +x.dataset.with)));
+}
+
+async function setAttendance(di, name, coming) {
+  if (name !== S.me && !isOrg()) return;
+  await busy(null, async () => { await S.store.setAttendance(S.tripId, { day: di, name, coming }); await reload(); toast(coming ? `${name === S.me ? "You're" : `${name} is`} coming on Day ${di + 1}` : `${name === S.me ? "You're" : `${name} is`} skipping Day ${di + 1}`); });
+}
+function whoDialog(di, k) {
+  const it = dayItems(S.data.trip.plan.days[di], di)[k];
+  const people = S.data.trip.plan.days[di].attendees || S.data.members.map((m) => m.name);
+  const sel = new Set(it.with?.length ? it.with : people);
+  dialog(`<h2 class="h1 dlg-title">Who's doing this?</h2><p class="dlg-text">Split up for a bit: tick who goes to ${esc(itemName(it))}. Everyone else is free then.</p>
+    <ul class="split-list">${people.map((n) => `<li><label class="pick"><input type="checkbox" data-w="${esc(n)}" ${sel.has(n) ? "checked" : ""}><span class="box"></span>${avatar(n, "sm")}<b>${esc(n)}</b></label></li>`).join("")}</ul>
+    <button class="btn orange big" id="wSave">Save</button>`, (close) => {
+    $("wSave").onclick = () => {
+      const w = [...document.querySelectorAll("#dialogBody [data-w]")].filter((c) => c.checked).map((c) => c.dataset.w);
+      close();
+      editDay(di, (pl) => { const x = pl.days[di].items[k]; if (w.length && w.length < people.length) x.with = w; else delete x.with; }, w.length && w.length < people.length ? `Only ${w.join(", ")}` : "Everyone's going");
+    };
+  });
+}
+function addToDayDialog(di) {
+  const inDay = new Set(dayItems(S.data.trip.plan.days[di], di).filter((i) => i.type === "place").map((i) => i.placeId));
+  const places = S.data.places.filter((p) => p.category !== "stay" && !inDay.has(p.id));
+  const dayOf = (id) => S.data.trip.plan.days.findIndex((d) => (d.stops || []).includes(id));
+  dialog(`<h2 class="h1 dlg-title">Add to Day ${di + 1}</h2>
+    <div class="seg wide" id="aTabs"><button type="button" class="on" data-t="place">A place</button><button type="button" data-t="custom">Something else</button></div>
+    <div id="aPlace"><ul class="pick-places">${places.length ? places.map((p) => { const od = dayOf(p.id); return `<li><button class="opt" data-addp="${esc(p.id)}"><span class="mini-art">${placeArt(p)}</span><span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")}${od >= 0 ? ` · now on Day ${od + 1}` : ""}</small></span></button></li>`; }).join("") : `<li class="hint">Every place is already on this day. Add more from Home.</li>`}</ul></div>
+    <form id="aCustom" class="exp-form" hidden>
+      <label>What <input id="cTitle" maxlength="80" placeholder="Flight to Goa, Check-in, Scooter pickup…" required></label>
+      <div class="fl">Type</div><div class="chips cat-chips" id="cKinds">${Object.entries(CUSTOM_KINDS).map(([k, v], i) => `<button type="button" class="chip ${i === 0 ? "on" : ""}" data-k="${k}">${v}</button>`).join("")}</div>
+      <div class="row2"><label>Time <input type="time" id="cTime" value="${fromMin(winFor(di).start)}"></label><label>How long <select id="cDur">${[15, 30, 45, 60, 90, 120, 180, 240].map((v) => `<option value="${v}" ${v === 60 ? "selected" : ""}>${fmtDur(v)}</option>`).join("")}</select></label></div>
+      <label>Note <input id="cNote" maxlength="200" placeholder="Optional"></label>
+      <button class="btn orange big" type="submit">Add</button>
+    </form>`, (close) => {
+    $("aTabs").onclick = (e) => { const b = e.target.closest("[data-t]"); if (!b) return; $("aTabs").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); $("aPlace").hidden = b.dataset.t !== "place"; $("aCustom").hidden = b.dataset.t !== "custom"; };
+    document.querySelectorAll("#dialogBody [data-addp]").forEach((b) => (b.onclick = () => { close(); addPlaceToDay(b.dataset.addp, di); }));
+    $("cKinds").onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; $("cKinds").querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === b)); };
+    $("aCustom").onsubmit = (e) => {
+      e.preventDefault();
+      const title = $("cTitle").value.trim(); if (!title) return;
+      const item = { id: `c-${uid()}`, type: "custom", kind: $("cKinds").querySelector(".on").dataset.k, title, start: toMin($("cTime").value || "09:00"), dur: +$("cDur").value, note: $("cNote").value.trim(), locked: true };
+      close();
+      editDay(di, (pl) => { const its = pl.days[di].items; const at = its.findIndex((x) => x.start > item.start); its.splice(at < 0 ? its.length : at, 0, item); }, `Added ${title}`);
+    };
+  });
 }
 
 // ---- money tab: split costs like Splitwise ----------------------------------------------------
@@ -703,6 +1055,14 @@ const money = (c, cur) => fmtMoney(c, cur || S.data?.trip.currency || "INR");
 const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const curSymbol = (cur) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).formatToParts(0).find((p) => p.type === "currency").value; } catch { return cur; } };
 const memberOf = (n) => S.data?.members?.find((m) => m.name === n);
+// Who's on the trip on a date, from the plan's "who's coming" (null = everyone).
+function attendeesOn(iso) {
+  const t = S.data?.trip;
+  if (!iso || !t?.startDate || !t.plan) return null;
+  const [y, m, d] = t.startDate.split("-").map(Number), [y2, m2, d2] = iso.split("-").map(Number);
+  const i = Math.round((new Date(y2, m2 - 1, d2) - new Date(y, m - 1, d)) / 86400000);
+  return t.plan.days[i]?.attendees?.length ? t.plan.days[i].attendees : null;
+}
 function moneyPeople() {
   const { members, expenses = [] } = S.data;
   const names = new Set(members.map((m) => m.name));
@@ -880,7 +1240,7 @@ function expenseForm(existing) {
     cur: oc,
     rate: ex?.fx_rate ? String(ex.fx_rate) : "",
     rateNote: "",
-    picked: new Set(ex ? ex.split.map((x) => x.name) : S.data.members.map((m) => m.name)),
+    picked: new Set(ex ? ex.split.map((x) => x.name) : attendeesOn(todayISO()) || S.data.members.map((m) => m.name)),
     vals: { exact: new Map(), percent: new Map(), shares: new Map() }, // each split mode keeps its own numbers
     items: ex?.meta?.items?.length ? ex.meta.items.map((it) => ({ name: it.name, amount: toUnits(it.amount), people: new Set(it.people) })) : [{ name: "", amount: "", people: new Set() }],
     extra: ex?.meta?.extra ? toUnits(ex.meta.extra) : "",
@@ -1017,7 +1377,7 @@ function expenseForm(existing) {
         $("fSplit").innerHTML = people.map((n) => `<li><span class="pick">${avatar(n, "sm")}<b>${esc(n)}</b></span>
           <div class="val-col">${st.mode !== "exact" ? `<span class="sh" data-sh="${esc(n)}"></span>` : ""}<div class="amt-wrap sm ${st.mode !== "exact" ? "nopre" : ""}">${pre}<input inputmode="decimal" data-x="${esc(n)}" placeholder="0" value="${esc(V().get(n) || "")}">${post}</div></div></li>`).join("");
       } else drawItems();
-      $("fSplit").querySelectorAll("[data-p]").forEach((c) => (c.onchange = () => { c.checked ? st.picked.add(c.dataset.p) : st.picked.delete(c.dataset.p); note(); }));
+      $("fSplit").querySelectorAll("[data-p]").forEach((c) => (c.onchange = () => { st.touched = true; c.checked ? st.picked.add(c.dataset.p) : st.picked.delete(c.dataset.p); note(); }));
       $("fSplit").querySelectorAll("[data-x]").forEach((inp) => (inp.oninput = () => { V().set(inp.dataset.x, inp.value); note(); }));
       drawFx(); note();
     };
@@ -1042,7 +1402,11 @@ function expenseForm(existing) {
 
     $("fAmt").oninput = note;
     $("fCur").onchange = (ev) => { st.cur = ev.target.value; st.rate = ""; st.rateNote = ""; draw(); getRate(); };
-    $("fDate").onchange = () => { if (foreign()) getRate(); };
+    $("fDate").onchange = () => {
+      if (foreign()) getRate();
+      // New expense: default the split to who's on the trip that day (until you change the ticks).
+      if (!ex && !st.touched && st.mode === "equal") { st.picked = new Set(attendeesOn($("fDate").value) || S.data.members.map((m) => m.name)); draw(); }
+    };
     $("fRate").oninput = (ev) => { st.rate = ev.target.value; st.rateNote = "Your own rate."; note(); };
     $("fxGet").onclick = getRate;
     $("fCats").onclick = (ev) => { const b = ev.target.closest("[data-c]"); if (!b) return; st.cat = b.dataset.c; $("fCats").querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === b)); };
@@ -1122,9 +1486,34 @@ function renderGroup() {
   $("memberList").innerHTML = [...names].map((n) => {
     const added = places.filter((p) => p.added_by === n).length;
     const voted = votes.filter((v) => v.voter === n).length;
-    const org = members.find((m) => m.name === n)?.organizer;
-    return `<li>${avatar(n, "sm")}<div class="grow"><b>${esc(n)}${n === S.me ? " (you)" : ""}</b><span>${added} added · ${voted} votes</span></div>${org ? `<span class="org-badge">Organizer</span>` : ""}</li>`;
+    const mem = members.find((m) => m.name === n);
+    const org = mem?.organizer;
+    const canManage = isOrg() && mem && !org && n !== S.me;
+    return `<li>${avatar(n, "sm")}<div class="grow"><b>${esc(n)}${n === S.me ? " (you)" : ""}</b><span>${added} added · ${voted} votes</span></div>${org ? `<span class="org-badge">Organizer</span>` : ""}${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
   }).join("") + (trip.groupSize && names.size < trip.groupSize ? `<li><span class="avatar sm" style="background:#c9cdd1">+${trip.groupSize - names.size}</span><div><b>Still to join</b><span>Send them the link above</span></div></li>` : "");
+}
+function wirePeople() {
+  $("memberList").querySelectorAll("[data-manage]").forEach((b) => (b.onclick = () => manageMember(b.dataset.manage)));
+  const removed = S.data.removed || [];
+  $("removedBox").innerHTML = isOrg() && removed.length ? `<div class="sec-head"><h2 class="h1">Removed</h2></div><p class="hint">They can't open this trip, even with the link.</p>
+    <ul class="members">${removed.map((r) => `<li>${avatar(r.name || "?", "sm")}<div class="grow"><b>${esc(r.name || "Someone")}</b><span>Removed ${esc(new Date(r.at).toLocaleDateString())}</span></div><button class="btn ghost" data-back="${esc(r.userId)}">Let back in</button></li>`).join("")}</ul>` : "";
+  $("removedBox").querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => busy(b, async () => { await S.store.letBackIn(S.tripId, b.dataset.back); await reload(); toast("They can join again with the link."); })));
+}
+function manageMember(n) {
+  const owe = balances(S.data.expenses || []).get(n) || 0;
+  dialog(`<div class="exp-head">${avatar(n, "")}<div><h2 class="h1 dlg-title">${esc(n)}</h2><p class="hint" style="margin:0">In this trip</p></div></div>
+    <div style="margin-top:16px"><button class="opt" data-a="org">Make organizer<small class="opt-sub">They'll run the plan and settings. You stay in the trip.</small></button>
+    <button class="opt danger-opt" data-a="remove">Remove from trip<small class="opt-sub">Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></button></div>`,
+    (close) => document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = async () => {
+      close();
+      if (b.dataset.a === "org") {
+        if (!(await confirmBox(`${n} becomes the organizer of "${S.data.trip.name}". You won't be able to change the plan or settings unless they hand it back.`, "Make organizer", { title: "Hand over the trip?" }))) return;
+        await busy(null, async () => { await S.store.makeOrganizer(S.tripId, n); await reload(); toast(`${n} is now the organizer`); });
+      } else {
+        if (!(await confirmBox(`${n} is removed and can't open the trip again unless you let them back in.${owe ? ` They ${owe < 0 ? "still owe" : "are still owed"} ${money(Math.abs(owe))}; their expenses stay.` : ""}`, "Remove", { title: `Remove ${n}?`, danger: true }))) return;
+        await busy(null, async () => { await S.store.removeMember(S.tripId, n); await reload(); toast(`${n} was removed`); });
+      }
+    })));
 }
 function renderSettings() {
   const { trip } = S.data;
@@ -1318,6 +1707,9 @@ function wireTrip() {
       () => toast("Location wasn't shared. Search for your stay instead."), { timeout: 10000 });
   };
   $("buildPlan").onclick = (e) => busy(e.currentTarget, buildPlan);
+  $("stayChange").onclick = () => { $("baseInput").scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("baseInput").focus(), 250); toast("Search the new hotel or area, or use your location."); };
+  $("printPlan").onclick = printPlan;
+  $("copyPlan").onclick = copyPlanText;
   $("settingsForm").onsubmit = (e) => {
     e.preventDefault();
     busy(e.submitter, async () => {

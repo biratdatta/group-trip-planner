@@ -25,6 +25,12 @@ export class RemoteStore {
   getTrip(id) { return call("GET", `trips/${id}`); }
   myTrips() { return call("GET", "trips").then((d) => d.trips); }
   deleteTrip(id) { return call("DELETE", `trips/${id}`); }
+  removeMember(id, name) { return call("DELETE", `trips/${id}/members/${encodeURIComponent(name)}`); }
+  letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
+  makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
+  addFeedback(id, f) { return call("POST", `trips/${id}/feedback`, f); }
+  deleteFeedback(id, fid) { return call("DELETE", `trips/${id}/feedback/${fid}`); }
+  setAttendance(id, a) { return call("POST", `trips/${id}/attendance`, a); }
   leaveTrip(id, name) { return call("POST", `trips/${id}/leave`, { name }); }
   version(id) { return call("GET", `trips/${id}/version`).then((d) => d.version); }
   updateTrip(id, patch) { return call("PUT", `trips/${id}`, patch); }
@@ -90,6 +96,7 @@ export class DemoStore {
     const out = structuredClone(t);
     out.trip.canDelete = true;
     out.trip.isOrganizer = true;
+    out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
     out.expenses = (out.expenses || []).slice().sort((a, b) => (b.spent_on || b.created_at).localeCompare(a.spent_on || a.created_at));
     return out;
@@ -97,6 +104,30 @@ export class DemoStore {
   async version(id) { return load().trips[id]?.trip.version ?? 0; }
   async myTrips() { return null; } // demo: the list lives in this browser
   async deleteTrip(id) { const db = load(); delete db.trips[id]; save(db); return { ok: true }; }
+  removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
+  letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }
+  makeOrganizer() { return Promise.reject(new Error("Handing over needs the live app with sign-in.")); }
+  addFeedback(id, { day, kind, text, author }) {
+    return this._with(id, (t) => {
+      t.feedback ||= [];
+      const me = author || "You";
+      if (kind !== "comment") {
+        const had = t.feedback.find((f) => f.day === day && f.author === me && f.kind !== "comment");
+        t.feedback = t.feedback.filter((f) => !(f.day === day && f.author === me && f.kind !== "comment"));
+        if (had?.kind === kind) return;
+      }
+      t.feedback.unshift({ id: rid(10), day, author: me, kind, text: text || null, created_at: new Date().toISOString() });
+    });
+  }
+  deleteFeedback(id, fid) { return this._with(id, (t) => { t.feedback = (t.feedback || []).filter((f) => f.id !== fid); }); }
+  setAttendance(id, { day, name, coming }) {
+    return this._with(id, (t) => {
+      const d = t.trip.plan?.days?.[day]; if (!d) return;
+      const set = new Set(d.attendees || t.members.map((m) => m.name));
+      coming ? set.add(name) : set.delete(name);
+      d.attendees = [...set];
+    });
+  }
   leaveTrip(id, name) {
     return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); });
   }
