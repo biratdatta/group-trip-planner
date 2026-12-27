@@ -21,5 +21,7 @@
   // Your own address. Cloudflare creates the DNS record and HTTPS certificate on deploy
   // (biratdatta.tech is on this Cloudflare account). The workers.dev link keeps working too.
   "routes": [{ "pattern": "roamies.biratdatta.tech", "custom_domain": true }],
+  // Keep the workers.dev link on as well (Wrangler turns it off when routes are set).
+  "workers_dev": true,
   "observability": { "enabled": true }
 }
