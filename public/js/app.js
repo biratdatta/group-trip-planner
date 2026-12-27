@@ -677,7 +677,12 @@ function renderPlan() {
   $("staysBtn").textContent = multi ? "Change stays by night" : "Staying somewhere else some nights?";
   const stays = places.filter((p) => p.category === "stay");
   $("stayChips").innerHTML = stays.map((s) => `<button class="chip" data-stay="${esc(s.id)}">Stay at ${esc(s.name)}</button>`).join("");
-  $("stayChips").hidden = !stays.length || !isOrg();
+  // The hotel search only shows while there's no stay yet, or after tapping Change.
+  const editingStay = isOrg() && (!trip.base || S.stayEdit);
+  document.querySelector("#tab-plan .search-row").hidden = !editingStay;
+  $("stayChips").hidden = !stays.length || !editingStay;
+  $("stayChange").textContent = trip.base && S.stayEdit ? "Cancel" : "Change";
+  $("tab-plan").classList.toggle("stay-editing", editingStay);
   $("inclUndecided").checked = !!trip.plan?.includeUndecided;
   $("todayBox").innerHTML = todayCardHtml(); wireToday($("todayBox"));
   $("prefsBox").innerHTML = `<div class="prefs-sum"><div><small>How you travel</small><b>${esc({ relaxed: "Relaxed", normal: "Normal pace", packed: "Packed" }[pr.pace])} · ${esc(pr.start)}–${esc(pr.end)} · ${esc(MODE_LABEL[pr.mode])}</b>
@@ -715,10 +720,10 @@ function renderPlan() {
       ${warns.length ? `<span class="pill warn-pill" title="${esc(warns.join("\n"))}">${warns.length} to check</span>` : ""}
       ${rain?.[di] != null ? `<span class="rain-pill ${rain[di] >= 60 ? "wet" : ""}" title="Chance of rain">${rain[di]}% rain</span>` : ""}
       <div class="art">${lead ? placeArt(lead) : sceneSvg("other", `day${di}`)}</div>
-      <h3>Day ${di + 1}${d.theme && THEMES[d.theme] ? ` <small class="theme-tag">${esc(THEMES[d.theme])}</small>` : ""}</h3>
+      <div class="dc-body"><h3>Day ${di + 1}${d.theme && THEMES[d.theme] ? ` <small class="theme-tag">${esc(THEMES[d.theme])}</small>` : ""}</h3>
       <div class="small">${I.cal}${esc(dayDate(di) || "")}${items.length ? `${dayDate(di) ? " · " : ""}${fromMin(items[0].start)}–${fromMin(dayEnd(items))}` : ""}</div>
       <div class="small">${stops.length ? esc(stops.slice(0, 2).map((s) => s.name).join(", ") + (stops.length > 2 ? ` +${stops.length - 2}` : "")) : "Free day"}</div>
-      <div class="small day-meta">${ups ? `<span>👍 ${ups}</span>` : ""}${downs ? `<span>👎 ${downs}</span>` : ""}${comments ? `<span>💬 ${comments}</span>` : ""}${att && att.length < S.data.members.length ? `<span>${att.length} coming</span>` : ""}</div>
+      <div class="small day-meta">${ups ? `<span>👍 ${ups}</span>` : ""}${downs ? `<span>👎 ${downs}</span>` : ""}${comments ? `<span>💬 ${comments}</span>` : ""}${att && att.length < S.data.members.length ? `<span>${att.length} coming</span>` : ""}</div></div>
       <button class="show" data-day-open="${di}">Open day</button>
     </article>`;
   }).join("");
@@ -831,6 +836,7 @@ async function savePrefsPatch(patch, msg) {
 }
 
 async function setBase(base) {
+  S.stayEdit = false;
   await busy(null, async () => {
     await S.store.updateTrip(S.tripId, { base });
     await reload();
@@ -1813,7 +1819,11 @@ function wireTrip() {
   };
   $("buildPlan").onclick = (e) => busy(e.currentTarget, buildPlan);
   $("staysBtn").onclick = editStays;
-  $("stayChange").onclick = () => { $("baseInput").scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("baseInput").focus(), 250); toast("Search the new hotel or area, or use your location."); };
+  $("stayChange").onclick = () => {
+    S.stayEdit = !(S.stayEdit && S.data.trip.base);
+    renderPlan();
+    if (S.stayEdit) setTimeout(() => $("baseInput").focus(), 60);
+  };
   $("printPlan").onclick = printPlan;
   $("resetPlan").onclick = resetPlan;
   $("copyPlan").onclick = copyPlanText;
