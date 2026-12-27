@@ -87,9 +87,185 @@ const SCENES = {
     </g>${tree(80, 150, 1.1)}${tree(110, 152, 0.8)}${tree(250, 150, 0.9)}`,
 };
 
+
+const rock = (x, y, s = 1, c = "#8d8a80") => `<path transform="translate(${x} ${y}) scale(${s})" d="M-18 0 q2 -14 14 -18 q12 -2 18 8 q6 4 4 10z" fill="${c}"/>`;
+const bulbs = (x1, x2, y) => { let o = `<path d="M${x1} ${y} Q${(x1 + x2) / 2} ${y + 14} ${x2} ${y}" stroke="#3b3b3b" stroke-width="1" fill="none"/>`; for (let i = 1; i < 8; i++) { const t = i / 8, x = x1 + (x2 - x1) * t, yy = y + 4 * 14 * t * (1 - t) * 1; o += `<circle cx="${x}" cy="${yy}" r="2.6" fill="${["#ffd66b", "#ff8fa3", "#8fd3ff"][i % 3]}"/>`; } return o; };
+Object.assign(SCENES, {
+  fort: SCENES.sight,
+  restaurant: SCENES.food,
+  mountain: SCENES.nature,
+  club: SCENES.nightlife,
+  market: SCENES.shopping,
+  beachLighthouse: () => `
+    <rect x="40" y="128" width="240" height="40" fill="${C.water}"/>
+    <path d="M40 140 q20 -6 40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="#fff" stroke-width="3" fill="none" opacity=".7"/>
+    ${rock(90, 150, 1.6)}${rock(118, 152, 1)}${rock(240, 154, 1.2, "#7c796f")}
+    <g transform="translate(92 124)"><path d="M-9 0 L-6 -62 h12 L9 0z" fill="#fff"/>${[-50, -34, -18].map((y) => `<path d="M${-6 - (y + 62) * 0.05} ${y} h${12 + (y + 62) * 0.1} v8 h-${12 + (y + 62) * 0.1}z" fill="${C.red}"/>`).join("")}<rect x="-8" y="-72" width="16" height="10" fill="#ffd66b"/><path d="M-10 -72 L0 -84 L10 -72z" fill="${C.red}"/></g>
+    <path d="M150 168 Q210 128 290 152 L290 175 L150 175z" fill="${C.sand}"/>${palm(255, 154, 0.9)}
+    <path d="M178 143 l26 0 l-5 7 l-16 0z" fill="${C.wall}"/><path d="M190 143 l0 -22 l12 17z" fill="#fff"/>`,
+  beachCove: () => `
+    <rect x="40" y="132" width="240" height="36" fill="${C.water2}"/>
+    <path d="M40 146 q20 -6 40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="#fff" stroke-width="3" fill="none" opacity=".6"/>
+    <path d="M40 170 Q120 128 210 160 L210 176 L40 176z" fill="${C.sand}"/>
+    ${palm(70, 156, 1)}${palm(100, 158, 0.8)}
+    <g transform="translate(150 150)"><rect x="-20" y="-20" width="40" height="20" fill="${C.wood}"/><path d="M-28 -20 L0 -40 L28 -20z" fill="#d8b56a"/><rect x="-6" y="-14" width="12" height="14" fill="#6b4c3b"/></g>
+    <g transform="translate(240 140)"><path d="M-22 0 h44 l-8 9 h-28z" fill="#e85d3c"/><path d="M0 0 v-30 l18 26z" fill="#fff"/><path d="M0 -30 l-14 26 h14z" fill="#f3e7c9"/></g>`,
+  waterfall: () => `
+    <path d="M40 150 L80 70 L130 60 L140 150z" fill="#7d8c74"/><path d="M180 150 L188 58 L240 66 L280 150z" fill="#6f7f68"/>
+    <path d="M136 58 h48 l-4 92 h-40z" fill="${C.water}"/>
+    ${[142, 152, 162, 172].map((x) => `<path d="M${x} 62 q3 40 -1 86" stroke="#fff" stroke-width="2.4" fill="none" opacity=".85"/>`).join("")}
+    <ellipse cx="160" cy="152" rx="44" ry="9" fill="${C.water2}"/>
+    ${[130, 146, 162, 178, 192].map((x) => `<circle cx="${x}" cy="146" r="${5 + (x % 3)}" fill="#fff" opacity=".9"/>`).join("")}
+    ${tree(70, 152, 0.9, C.dark)}${tree(98, 154, 0.7)}${tree(236, 152, 1, C.dark)}${tree(262, 154, 0.75)}
+    <path d="M80 70 q20 -8 50 -10 M188 58 q30 0 52 8" stroke="${C.dark}" stroke-width="6" stroke-linecap="round" fill="none"/>`,
+  temple: () => `
+    <g transform="translate(160 150)">
+      <rect x="-64" y="-18" width="128" height="18" fill="#e9c69a"/>
+      <rect x="-48" y="-46" width="96" height="28" fill="#f0d3a8"/>
+      ${[-40, -22, 14, 32].map((x) => `<rect x="${x}" y="-44" width="8" height="26" fill="#d9a873"/>`).join("")}
+      <path d="M-30 -46 Q-28 -84 0 -112 Q28 -84 30 -46z" fill="#e8834a"/>
+      ${[-58, -70, -82, -94].map((y, i) => `<path d="M${-26 + i * 5} ${y} h${52 - i * 10}" stroke="#c9602e" stroke-width="3"/>`).join("")}
+      <circle cx="0" cy="-114" r="5" fill="${C.sun}"/><path d="M0 -118 v-20 l16 6 -16 6" stroke="#6b4c3b" stroke-width="1.5" fill="#f07c4a"/>
+      <path d="M-58 -46 Q-56 -66 -46 -74 Q-36 -66 -34 -46z M34 -46 Q36 -66 46 -74 Q56 -66 58 -46z" fill="#e8834a"/>
+      <path d="M-10 -18 v-16 a10 10 0 0 1 20 0 v16z" fill="#7a3f22"/>
+    </g>${tree(58, 152, 0.8)}${palm(262, 154, 0.75)}`,
+  church: () => `
+    <g transform="translate(160 150)">
+      <rect x="-56" y="-60" width="112" height="60" fill="#fbf7ee"/>
+      <rect x="-72" y="-86" width="26" height="86" fill="#fff"/><rect x="46" y="-86" width="26" height="86" fill="#fff"/>
+      <path d="M-74 -86 L-59 -104 L-44 -86z M44 -86 L59 -104 L74 -86z" fill="#e7dcc6"/>
+      <path d="M-34 -60 L0 -92 L34 -60z" fill="#fbf7ee" stroke="#e7dcc6" stroke-width="2"/>
+      <path d="M0 -112 v20 M-7 -104 h14" stroke="#c9a46a" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="0" cy="-70" r="7" fill="#9fc9e0"/>
+      <path d="M-12 0 v-26 a12 12 0 0 1 24 0 v26z" fill="#8a5a3c"/>
+      ${[-64, 54].map((x) => `<rect x="${x}" y="-74" width="10" height="16" rx="5" fill="#9fc9e0"/>`).join("")}
+      ${[-40, 28].map((x) => `<rect x="${x}" y="-44" width="12" height="20" rx="6" fill="#9fc9e0"/>`).join("")}
+    </g>${palm(56, 154, 0.8)}${tree(266, 152, 0.85)}`,
+  museum: () => `
+    <g transform="translate(160 150)">
+      <rect x="-70" y="-10" width="140" height="10" fill="#d8d2c4"/>
+      <rect x="-64" y="-18" width="128" height="8" fill="#e6e0d2"/>
+      ${[-54, -32, -10, 12, 34, 56].map((x) => `<rect x="${x - 5}" y="-62" width="10" height="44" fill="#f3efe6"/>`).join("")}
+      <rect x="-66" y="-68" width="132" height="8" fill="#e6e0d2"/>
+      <path d="M-72 -68 L0 -98 L72 -68z" fill="#efe9dc" stroke="#d8d2c4" stroke-width="2"/>
+      <circle cx="0" cy="-80" r="6" fill="#c9a46a"/>
+    </g>${tree(60, 152, 0.85)}${tree(262, 152, 0.85)}`,
+  monument: () => `
+    <g transform="translate(160 150)">
+      <rect x="-40" y="-14" width="80" height="14" fill="#cdbfa8"/><rect x="-28" y="-24" width="56" height="10" fill="#d9ccb5"/>
+      <rect x="-12" y="-96" width="24" height="72" fill="#e3d6bf"/><path d="M-12 -96 L0 -116 L12 -96z" fill="#d1c3aa"/>
+      <rect x="-6" y="-80" width="12" height="20" fill="#cdbfa8"/>
+    </g>${tree(78, 152, 1)}${tree(104, 154, 0.7)}${tree(232, 152, 0.9)}${tree(258, 154, 0.75)}`,
+  viewpoint: () => `
+    <path d="M40 152 Q120 60 210 98 L280 152z" fill="#8fbf74"/><path d="M150 84 Q190 76 210 98 L170 104z" fill="#7aae63"/>
+    <g transform="translate(176 92)"><path d="M0 0 v-30" stroke="#6b4c3b" stroke-width="3"/><path d="M0 -30 h26 l-5 6 5 6 h-26z" fill="#f07c4a"/></g>
+    <g transform="translate(128 112)"><rect x="-16" y="-6" width="32" height="5" rx="2" fill="${C.wood}"/><rect x="-14" y="-1" width="3" height="9" fill="${C.wood}"/><rect x="11" y="-1" width="3" height="9" fill="${C.wood}"/></g>
+    <g transform="translate(100 124)"><circle cx="0" cy="-16" r="5" fill="#6b4c3b"/><rect x="-4" y="-11" width="8" height="14" rx="3" fill="#2b8a9a"/><path d="M4 -14 h8" stroke="#3b3b3b" stroke-width="3"/></g>
+    ${tree(250, 150, 0.9, C.dark)}`,
+  lake: () => `
+    <ellipse cx="160" cy="146" rx="110" ry="20" fill="${C.water}"/>
+    <path d="M70 146 q20 -4 40 0 t40 0 t40 0 t40 0" stroke="#fff" stroke-width="2.5" fill="none" opacity=".7"/>
+    <g transform="translate(176 140)"><path d="M-22 0 h44 l-8 8 h-28z" fill="${C.wood}"/><path d="M-4 0 l8 -12" stroke="#6b4c3b" stroke-width="2"/><circle cx="-2" cy="-8" r="4" fill="#6b4c3b"/></g>
+    ${[78, 84, 90, 244, 250].map((x) => `<path d="M${x} 150 q-2 -14 2 -22" stroke="${C.dark}" stroke-width="2.4" fill="none"/>`).join("")}
+    ${tree(60, 146, 1, C.dark)}${tree(266, 146, 1.05)}${tree(110, 132, 0.6)}${tree(220, 130, 0.6, C.dark)}`,
+  park: () => `
+    <path d="M120 175 Q150 150 160 130 Q170 112 200 100" stroke="#e8d7a8" stroke-width="10" fill="none" stroke-linecap="round"/>
+    ${[[60, 150, 1.1, C.dark], [86, 140, 0.8], [112, 152, 0.9], [210, 150, 1, C.dark], [236, 140, 0.8], [262, 152, 1.1], [176, 120, 0.7, C.dark], [140, 116, 0.6]].map(([x, y, s, c]) => tree(x, y, s, c)).join("")}
+    ${[[96, 160], [190, 162], [230, 166]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#ff8fa3"/><circle cx="${x + 6}" cy="${y + 2}" r="3" fill="#ffd66b"/>`).join("")}`,
+  cave: () => `
+    <path d="M50 152 Q90 60 160 58 Q240 60 274 152z" fill="#9a8f80"/>
+    <path d="M110 152 Q118 92 160 90 Q204 92 212 152z" fill="#3b332b"/>
+    <path d="M80 110 q20 -10 30 4 M210 96 q24 -4 32 16" stroke="#857a6b" stroke-width="4" fill="none" stroke-linecap="round"/>
+    ${[124, 140, 160, 180, 196].map((x, i) => `<path d="M${x} ${92 + (i % 2) * 4} l4 ${12 + (i % 3) * 4} l4 -${12 + (i % 3) * 4}z" fill="#8a7f70"/>`).join("")}
+    ${tree(64, 152, 0.8, C.dark)}${tree(262, 152, 0.8)}`,
+  island: () => `
+    <rect x="40" y="120" width="240" height="48" fill="${C.water}"/>
+    <path d="M40 132 q20 -6 40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="#fff" stroke-width="3" fill="none" opacity=".6"/>
+    <ellipse cx="170" cy="130" rx="50" ry="12" fill="${C.sand}"/><path d="M130 128 Q170 100 210 128z" fill="${C.hill2}"/>
+    ${palm(176, 124, 0.9)}${palm(150, 126, 0.7)}
+    <g transform="translate(80 146)"><path d="M-18 0 h36 l-6 7 h-24z" fill="#e85d3c"/><path d="M0 0 v-22 l14 19z" fill="#fff"/></g>`,
+  cafe: () => `
+    <g transform="translate(120 150)">
+      <rect x="-44" y="-50" width="88" height="50" fill="#f3e3cf"/>
+      <path d="M-52 -50 h104 l-6 -16 h-92z" fill="#6b8f71"/>
+      ${[-52, -35, -18, -1, 16, 33].map((x, i) => `<path d="M${x} -50 q8.5 10 17 0" fill="${i % 2 ? "#6b8f71" : "#fff"}"/>`).join("")}
+      <rect x="-32" y="-36" width="30" height="22" fill="#a7d3e6"/><rect x="10" y="-34" width="18" height="34" fill="${C.brown}"/>
+      <rect x="-30" y="-82" width="60" height="12" rx="6" fill="${C.wood}"/><text x="0" y="-73" font-size="9" text-anchor="middle" fill="#fff" font-family="sans-serif" font-weight="700">CAFÉ</text>
+    </g>
+    <g transform="translate(228 132)"><path d="M-18 -18 h30 v14 a15 15 0 0 1 -30 0z" fill="#fff" stroke="#e1d6c4" stroke-width="2"/><path d="M12 -14 a7 7 0 0 1 0 12" stroke="#e1d6c4" stroke-width="3" fill="none"/><ellipse cx="-3" cy="-18" rx="15" ry="3" fill="#8a5a3c"/>
+      ${[-10, -3, 4].map((x) => `<path d="M${x} -26 q-4 -6 0 -12 q4 -6 0 -12" stroke="#fff" stroke-width="2" fill="none" opacity=".9"/>`).join("")}<ellipse cx="-3" cy="12" rx="22" ry="4" fill="#fff" opacity=".9"/></g>`,
+  bar: () => `
+    <g transform="translate(130 150)">
+      <rect x="-56" y="-44" width="112" height="44" fill="#4a3f6b"/>
+      <rect x="-56" y="-14" width="112" height="14" fill="${C.wood}"/>
+      ${[-40, -20, 0, 20, 40].map((x) => `<rect x="${x - 3}" y="-40" width="6" height="16" rx="2" fill="${["#ffd66b", "#ff8fa3", "#8fd3ff"][Math.abs(x / 20) % 3]}"/>`).join("")}
+      ${bulbs(-60, 60, -50)}
+    </g>
+    <g transform="translate(232 150)"><path d="M-16 -56 h32 l-16 22z" fill="#ff8fa3" opacity=".9"/><path d="M0 -34 v28 M-10 -6 h20" stroke="#fff" stroke-width="2.4"/><circle cx="10" cy="-58" r="5" fill="#ffd66b"/><path d="M4 -56 l10 -16" stroke="#9fd8a0" stroke-width="2"/></g>`,
+  nightmarket: () => `${bulbs(44, 280, 92)}` + [80, 160, 240].map((x, i) => `
+    <g transform="translate(${x} 150)">
+      <rect x="-30" y="-24" width="60" height="24" fill="#6b4c3b"/>
+      <path d="M-36 -24 h72 l-6 -18 h-60z" fill="${["#e84393", "#f07c4a", "#2f9e8f"][i]}"/>
+      <circle cx="-12" cy="-28" r="4" fill="#ffd66b"/><circle cx="0" cy="-29" r="4" fill="#8fd3ff"/><circle cx="12" cy="-28" r="4" fill="#ff8fa3"/>
+    </g>`).join(""),
+  mall: () => `
+    <g transform="translate(150 150)"><rect x="-70" y="-62" width="140" height="62" fill="#e9eef2"/><rect x="-70" y="-70" width="140" height="10" fill="#2b8a9a"/>
+      ${[-56, -30, -4, 22, 48].map((x) => `<rect x="${x}" y="-50" width="16" height="22" fill="#a7d3e6"/>`).join("")}<rect x="-14" y="-24" width="28" height="24" fill="#a7d3e6"/></g>
+    ${[[70, "#f07c4a"], [96, "#e84393"], [250, "#2f9e8f"]].map(([x, c]) => `<g transform="translate(${x} 152)"><rect x="-10" y="-22" width="20" height="22" rx="2" fill="${c}"/><path d="M-5 -22 v-5 a5 5 0 0 1 10 0 v5" stroke="#6b4c3b" stroke-width="2" fill="none"/></g>`).join("")}`,
+  farm: () => `
+    ${[0, 1, 2, 3].map((r) => `<path d="M${50 + r * 8} ${150 - r * 10} Q160 ${132 - r * 10} ${270 - r * 8} ${150 - r * 10}" stroke="${r % 2 ? C.hill2 : C.dark}" stroke-width="8" fill="none" stroke-linecap="round"/>`).join("")}
+    <g transform="translate(230 112)"><rect x="-18" y="-18" width="36" height="20" fill="${C.wall}"/><path d="M-24 -18 L0 -34 L24 -18z" fill="#c9602e"/><rect x="-5" y="-10" width="10" height="12" fill="${C.brown}"/></g>
+    ${palm(70, 120, 0.8)}${palm(96, 118, 0.6)}`,
+  adventure: () => `
+    <rect x="40" y="126" width="240" height="42" fill="${C.water}"/>
+    <path d="M40 138 q20 -6 40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="#fff" stroke-width="3" fill="none" opacity=".7"/>
+    <g transform="translate(120 140)"><path d="M-30 0 q30 10 60 0 q-30 -8 -60 0z" fill="#f07c4a"/><circle cx="0" cy="-10" r="5" fill="#6b4c3b"/><path d="M-22 -16 l44 12" stroke="#3b3b3b" stroke-width="2.4"/></g>
+    <g transform="translate(220 60)"><path d="M-30 0 Q0 -26 30 0 Q0 -10 -30 0z" fill="#e84393"/><path d="M-26 -2 L0 34 L26 -2" stroke="#3b3b3b" stroke-width="1" fill="none"/><circle cx="0" cy="38" r="4" fill="#6b4c3b"/><path d="M0 42 L-40 90" stroke="#3b3b3b" stroke-width="1" stroke-dasharray="3 3"/></g>
+    ${palm(262, 150, 0.8)}`,
+});
+
+const NIGHT = new Set(["nightlife", "club", "bar", "nightmarket"]);
+const VARIANTS = {
+  beach: ["beach", "beachLighthouse", "beachCove"], sight: ["fort", "monument", "museum"], food: ["restaurant", "cafe"],
+  nature: ["mountain", "park", "lake"], nightlife: ["club", "bar"], shopping: ["market", "mall"], stay: ["stay"], other: ["other", "viewpoint"],
+};
+const KEYWORDS = [
+  [/water ?falls?|\bfalls\b|cascade|\bjharna/i, "waterfall"],
+  [/night market|saturday night|sunday night|night bazaar/i, "nightmarket"],
+  [/temple|mandir|devasth|\bmath\b|gurudwara|mosque|masjid|dargah|shrine/i, "temple"],
+  [/church|cathedral|basilica|chapel|convent|\bse\b cathedral/i, "church"],
+  [/\bfort\b|fortress|castle|qila|\bkilla\b|palace/i, "fort"],
+  [/museum|gallery|heritage house|exhibit/i, "museum"],
+  [/statue|memorial|monument|tomb|\bgate\b|arch\b|tower|minar/i, "monument"],
+  [/lighthouse/i, "beachLighthouse"],
+  [/view ?point|sunset point|lookout|\bpeak\b|\bhill\b|\btop\b/i, "viewpoint"],
+  [/\blake\b|backwater|\briver\b|\bdam\b|lagoon/i, "lake"],
+  [/\bcaves?\b/i, "cave"],
+  [/scuba|\bdiv(e|ing)\b|parasail|kayak|water ?sports?|surf|rafting|snorkel|jet ?ski|paragliding|zip ?line|trek/i, "adventure"],
+  [/island|\bisle\b/i, "island"],
+  [/spice|plantation|\bfarm\b|vineyard|winery|tea estate|orchard/i, "farm"],
+  [/sanctuary|national park|\bpark\b|garden|forest|reserve|\bzoo\b|botanical/i, "park"],
+  [/caf[eé]|coffee|bakery|patisserie|tea room|brunch|breakfast/i, "cafe"],
+  [/\bbar\b|\bpub\b|brewery|lounge|tavern|taproom/i, "bar"],
+  [/club|casino|disco|\bparty\b/i, "club"],
+  [/\bmall\b|boutique|emporium|store\b|outlet/i, "mall"],
+  [/market|bazaar|\bflea\b|haat/i, "market"],
+  [/beach|\bbay\b|\bcove\b|shore/i, null], // a beach: use the beach variants
+];
+
+// The scene for a place: its name first (falls, temple, church...), then its type, with variety.
+export function sceneKey(name = "", category = "other", seed = "") {
+  for (const [re, key] of KEYWORDS) {
+    if (re.test(name)) { if (key) return key; category = "beach"; break; }
+  }
+  const v = VARIANTS[category] || VARIANTS.other;
+  return v[hash(seed || name) % v.length];
+}
+export const placeArt = (p) => sceneSvg(sceneKey(p.name, p.category, p.id || p.name), p.id || p.name);
+
 export function sceneSvg(category, seed = "", { night } = {}) {
   const h = hash(seed + category);
-  const isNight = night ?? category === "nightlife";
+  const isNight = night ?? NIGHT.has(category);
   const sunX = 100 + (h % 120), sunY = 48 + ((h >> 3) % 20);
   const draw = SCENES[category] || SCENES.other;
   const id = "d" + (h % 100000);
