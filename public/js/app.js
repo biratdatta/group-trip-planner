@@ -129,6 +129,8 @@ function askName(members) {
 // ---- maps -----------------------------------------------------------------------------------
 function baseTiles(m, el) {
   let errs = 0;
+  // OpenStreetMap's licence needs its credit on the map; the Leaflet link isn't needed.
+  m.attributionControl?.setPrefix(false);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).on("tileerror", () => { if (++errs > 3) el.classList.add("no-tiles"); }).addTo(m);
@@ -338,6 +340,7 @@ function makeMiniMap(el, { interactive = false } = {}) {
 async function openTrip(id) {
   S.tripId = id; closePage(true);
   $("home").hidden = true; $("signin").hidden = true; $("tripView").hidden = false;
+  document.body.classList.remove("landing-on");
   try { S.data = await S.store.getTrip(id); }
   catch (e) {
     if (e.status === 401) return;
@@ -1903,6 +1906,7 @@ function showHome() {
   S.tripId = null;
   closePage(true);
   $("tripView").hidden = true; $("signin").hidden = true; $("home").hidden = false;
+  document.body.classList.remove("landing-on");
   document.title = `${APP} · Plan a trip together`;
   $("cMeWrap").hidden = authOn();
   $("cMe").required = !authOn();
@@ -2080,8 +2084,15 @@ async function showSignIn() {
   S.tripId = null;
   closePage(true);
   $("home").hidden = true; $("tripView").hidden = true; $("signin").hidden = false;
-  document.title = `Sign in · ${APP}`;
+  document.body.classList.add("landing-on");
+  document.title = `${APP}: plan a group trip together`;
   $("signinArt").innerHTML = sceneSvg("beach", "signin");
+  landingDemo();
+  $("signin").querySelectorAll('a[href^="#"]').forEach((a) => (a.onclick = (e) => {
+    const t = document.getElementById(a.getAttribute("href").slice(1));
+    if (!t) return; e.preventDefault();
+    t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }));
   const msg = $("signinMsg");
   msg.hidden = true;
   try {
@@ -2090,16 +2101,64 @@ async function showSignIn() {
       google.accounts.id.initialize({ client_id: S.store.auth.google, callback: onCredential, auto_select: true, use_fedcm_for_prompt: true });
       gsiReady = true;
     }
-    $("gsiBtn").innerHTML = "";
-    google.accounts.id.renderButton($("gsiBtn"), { theme: "filled_black", size: "large", shape: "pill", text: "continue_with", width: 280 });
+    for (const id of ["gsiBtn", "gsiBtn2"]) {
+      $(id).innerHTML = "";
+      google.accounts.id.renderButton($(id), { theme: "filled_black", size: "large", shape: "pill", text: "continue_with", width: 300 });
+    }
     google.accounts.id.prompt();
   } catch (e) { msg.textContent = e.message; msg.hidden = false; }
+}
+// The landing page's little demo: vote on four Goa places and watch Day 1 rebuild itself.
+const LD_PLACES = [
+  { id: "fort", name: "Fort Aguada", category: "sight", slot: 0, dur: 90, yes: 3, no: 0 },
+  { id: "falls", name: "Dudhsagar Falls", category: "nature", slot: 0, dur: 300, yes: 1, no: 1, far: true },
+  { id: "shack", name: "Seafood shack, Calangute", category: "food", slot: 1, dur: 75, yes: 2, no: 0 },
+  { id: "beach", name: "Anjuna Beach", category: "beach", slot: 2, dur: 150, yes: 2, no: 1 },
+  { id: "market", name: "Night market, Arpora", category: "shopping", slot: 3, dur: 120, yes: 1, no: 1 },
+];
+function landingDemo() {
+  const mine = landingDemo.mine ||= {};
+  const tally = (p) => ({ yes: p.yes + (mine[p.id] === "yes" ? 1 : 0), no: p.no + (mine[p.id] === "no" ? 1 : 0) });
+  const icon = { yes: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', no: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>' };
+  $("ldVotes").innerHTML = LD_PLACES.map((p) => { const t = tally(p); return `<li>
+      <div class="ld-thumb">${placeArt({ id: `ld-${p.id}`, name: p.name, category: p.category })}</div>
+      <div class="grow"><b>${esc(p.name)}</b><span>${t.yes} yes, ${t.no} no${p.far ? ", 2 h away" : ""}</span></div>
+      <div class="ld-vote"><button class="y ${mine[p.id] === "yes" ? "on" : ""}" data-v="yes" data-p="${p.id}" aria-pressed="${mine[p.id] === "yes"}" aria-label="Yes to ${esc(p.name)}">${icon.yes}</button><button class="n ${mine[p.id] === "no" ? "on" : ""}" data-v="no" data-p="${p.id}" aria-pressed="${mine[p.id] === "no"}" aria-label="No to ${esc(p.name)}">${icon.no}</button></div></li>`; }).join("");
+  $("ldVotes").querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { mine[b.dataset.p] = mine[b.dataset.p] === b.dataset.v ? null : b.dataset.v; landingDemo(); }));
+  // Plan: places with more yes than no, most-wanted first. The far waterfall takes the whole day if it wins.
+  const wanted = LD_PLACES.map((p) => ({ ...p, ...tally(p) })).filter((p) => p.yes > p.no).sort((a, b) => b.yes - b.no - (a.yes - a.no) || a.slot - b.slot);
+  let day;
+  if (wanted[0]?.far) day = [wanted[0]];
+  else { day = wanted.filter((p) => !p.far).slice(0, 4).sort((a, b) => a.slot - b.slot); }
+  let t = 9 * 60 + 15;
+  const rows = day.map((p, k) => {
+    if (k) t += p.far ? 0 : 20;
+    if (p.slot === 2) t = Math.max(t, 15 * 60);
+    if (p.slot === 3) t = Math.max(t, 19 * 60);
+    if (p.slot === 1) t = Math.max(t, 12 * 60 + 30);
+    const row = { p, start: p.far ? 9 * 60 : t };
+    t = row.start + p.dur;
+    return row;
+  });
+  const before = new Map([...$("ldPlan").children].map((li) => [li.dataset.id, li.getBoundingClientRect().top]));
+  $("ldPlan").innerHTML = rows.length ? rows.map(({ p, start }) => `<li data-id="${p.id}"><span class="ld-time">${fromMin(start)}</span><span class="ld-pin"></span><span class="grow"><b>${esc(p.name)}</b><small>${p.far ? "Full day trip, leave early" : `${fmtDur(p.dur)} there`}</small></span></li>`).join("")
+    : `<li class="ld-empty">Nothing has more yes than no yet. Vote something in.</li>`;
+  $("ldDayMeta").textContent = rows.length ? `${rows.length} stop${rows.length > 1 ? "s" : ""}, ${fromMin(rows[0].start)} to ${fromMin(rows[rows.length - 1].start + rows[rows.length - 1].p.dur)}` : "";
+  // Slide rows from where they were, so you can see what moved.
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    [...$("ldPlan").children].forEach((li) => {
+      const was = before.get(li.dataset.id), now = li.getBoundingClientRect().top;
+      if (was == null) li.animate([{ opacity: 0, transform: "translateX(-10px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: "ease-out" });
+      else if (Math.abs(was - now) > 1) li.animate([{ transform: `translateY(${was - now}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+    });
+  }
 }
 async function onCredential({ credential }) {
   const msg = $("signinMsg");
   try {
     S.user = await S.store.signIn(credential);
     $("signin").hidden = true;
+    document.body.classList.remove("landing-on");
     route();
   } catch (e) { msg.textContent = e.message || "Sign-in didn't work. Try again."; msg.hidden = false; }
 }

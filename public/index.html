@@ -20,16 +20,130 @@
 <div id="banner" class="banner" hidden></div>
 
 <!-- ============ Sign in (only when Google sign-in is turned on) ============ -->
-<main id="signin" class="screen signin" hidden>
-  <div class="signin-card">
-    <div class="brand"><img class="logo" src="logo.svg" alt="" width="36" height="36"><b>Roamies</b></div>
-    <div class="home-hero" id="signinArt"></div>
-    <h1 class="home-title">Plan a trip together</h1>
-    <p class="home-sub">Sign in so your friends see who added each place and who voted.</p>
-    <div id="gsiBtn" class="gsi-btn"></div>
-    <p id="signinMsg" class="msg" hidden></p>
-    <p class="hint signin-note">We only use your name, email and profile picture. <a href="privacy.html" target="_blank">Privacy</a> · <a href="terms.html" target="_blank">Terms</a></p>
-  </div>
+<main id="signin" class="screen signin landing" hidden>
+  <header class="ld-nav">
+    <a class="ld-brand" href="#top" aria-label="Roamies home"><img src="logo.svg" alt="" width="34" height="34"><b>Roamies</b></a>
+    <nav class="ld-links" aria-label="On this page"><a href="#how">How it works</a><a href="#features">What you get</a><a href="#faq">Questions</a></nav>
+    <a class="ld-nav-cta" href="#start">Sign in</a>
+  </header>
+
+  <section class="ld-hero" id="top">
+    <div class="ld-hero-copy">
+      <h1 class="ld-title">Plan the trip.<br>Skip the group chat.</h1>
+      <p class="ld-lede">Your friends drop in the places they want to go. Everyone votes yes or no. Roamies turns the winners into a day-by-day plan with short drives, and keeps track of who paid for what.</p>
+      <div class="ld-cta" id="start">
+        <div id="gsiBtn" class="gsi-btn"></div>
+        <p class="ld-cta-note">Free, and it runs in your browser on any phone or laptop.</p>
+      </div>
+      <p id="signinMsg" class="msg" hidden></p>
+    </div>
+    <div class="ld-demo" aria-label="Try it: vote on places and watch the plan change">
+      <div class="ld-demo-head"><div><b>Goa with friends</b><span>Tap yes or no. The plan updates.</span></div><div class="ld-faces" aria-hidden="true"><i style="background:#4f6fd6">A</i><i style="background:#2f9e5b">K</i><i style="background:#8e5bc4">M</i><i style="background:#2b8a9a">R</i></div></div>
+      <ul class="ld-votes" id="ldVotes"></ul>
+      <div class="ld-day">
+        <div class="ld-day-head"><b>Day 1</b><span id="ldDayMeta"></span></div>
+        <ol class="ld-plan" id="ldPlan"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="ld-how" id="how">
+    <h2 class="ld-h2">From "where should we go?" to a plan in four steps</h2>
+    <ol class="ld-steps">
+      <li><span class="ld-step-n">1</span><b>Start a trip</b><p>Name it, pick where and how many days. Send the link to your group.</p></li>
+      <li><span class="ld-step-n">2</span><b>Everyone adds places</b><p>Beaches, forts, that seafood shack someone's cousin swears by. Search, or tap an idea.</p></li>
+      <li><span class="ld-step-n">3</span><b>The group votes</b><p>Yes or no on each place. You can see what's winning and who still hasn't voted.</p></li>
+      <li><span class="ld-step-n">4</span><b>Get your days</b><p>Most-wanted places go first, grouped so you're not driving back and forth.</p></li>
+    </ol>
+  </section>
+
+  <section class="ld-features" id="features">
+    <div class="ld-feat">
+      <div class="ld-feat-copy">
+        <h2 class="ld-h2">A real plan for every day</h2>
+        <p>Sights in the morning, beaches toward sunset, the night market after dark. Lunch and breaks are added for you. Lock a time, move a stop, or rebuild the whole thing in one tap.</p>
+        <ul class="ld-ticks"><li>Different hotel some nights? Days start and end at the right one.</li><li>Rain on the forecast? It suggests swapping days.</li><li>Print it, or copy it straight into WhatsApp.</li></ul>
+      </div>
+      <div class="ld-mock ld-mock-day" aria-hidden="true">
+        <div class="mk-row"><span class="mk-t">09:10</span><span class="mk-dot" style="background:#e8772e"></span><span class="mk-name">Fort Aguada<small>Sight, 1 h 30</small></span></div>
+        <div class="mk-gap">20 min drive</div>
+        <div class="mk-row"><span class="mk-t">11:00</span><span class="mk-dot" style="background:#e8772e"></span><span class="mk-name">Fontainhas Latin Quarter<small>Walk, 1 h 30</small></span></div>
+        <div class="mk-gap">Lunch</div>
+        <div class="mk-row"><span class="mk-t">15:00</span><span class="mk-dot" style="background:#e8772e"></span><span class="mk-name">Anjuna Beach<small>Beach, till sunset</small></span></div>
+        <div class="mk-gap">25 min drive</div>
+        <div class="mk-row"><span class="mk-t">19:30</span><span class="mk-dot" style="background:#e8772e"></span><span class="mk-name">Night market, Arpora<small>Shopping, 2 h</small></span></div>
+      </div>
+    </div>
+    <div class="ld-feat flip">
+      <div class="ld-feat-copy">
+        <h2 class="ld-h2">Split costs without the awkward maths</h2>
+        <p>Add an expense in seconds. Split it equally, by amounts, by shares or item by item. Roamies works out the fewest payments to settle everyone up, in any currency.</p>
+        <ul class="ld-ticks"><li>Snap the receipt so nobody argues later.</li><li>Pay back in one tap with UPI.</li><li>Export everything to a spreadsheet.</li></ul>
+      </div>
+      <div class="ld-mock ld-mock-money" aria-hidden="true">
+        <div class="mk-total"><span>Trip total</span><b>₹48,600</b></div>
+        <div class="mk-pay"><i style="background:#2f9e5b">K</i><span>Kabir pays Asha</span><b>₹5,860</b></div>
+        <div class="mk-pay"><i style="background:#8e5bc4">M</i><span>Meera pays Asha</span><b>₹2,140</b></div>
+        <div class="mk-pay"><i style="background:#2b8a9a">R</i><span>Rohan pays Tara</span><b>₹1,200</b></div>
+        <p class="mk-note">3 payments settle all 9 people.</p>
+      </div>
+    </div>
+    <div class="ld-feat">
+      <div class="ld-feat-copy">
+        <h2 class="ld-h2">See every day on the map</h2>
+        <p>Each day gets its own route and colour, with the drive time between stops. Check how far a place is from your stay before you vote for it, then open the whole route in Google Maps.</p>
+      </div>
+      <div class="ld-mock ld-mock-map" aria-hidden="true">
+        <svg viewBox="0 0 360 240" role="presentation">
+          <path d="M0 170 C60 150 80 200 140 190 S240 120 360 140 V240 H0Z" fill="#cfe6f2"/>
+          <path d="M70 60 C120 40 150 90 190 80 S260 40 300 70" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+          <path d="M70 60 C120 40 150 90 190 80 S260 40 300 70" fill="none" stroke="#2f6fe4" stroke-width="5" stroke-linecap="round"/>
+          <path d="M70 60 C80 110 120 140 170 150" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+          <path d="M70 60 C80 110 120 140 170 150" fill="none" stroke="#e8772e" stroke-width="5" stroke-linecap="round"/>
+          <g font-family="Outfit,sans-serif" font-weight="700" font-size="13" fill="#fff" text-anchor="middle">
+            <rect x="56" y="46" width="28" height="28" rx="8" fill="#2b8a9a"/><text x="70" y="65">H</text>
+            <circle cx="190" cy="80" r="14" fill="#2f6fe4"/><text x="190" y="85">1</text>
+            <circle cx="300" cy="70" r="14" fill="#2f6fe4"/><text x="300" y="75">2</text>
+            <circle cx="170" cy="150" r="14" fill="#e8772e"/><text x="170" y="155">1</text>
+          </g>
+          <g font-family="Outfit,sans-serif" font-size="12" fill="#3e4449"><rect x="206" y="104" width="112" height="26" rx="13" fill="#fff"/><text x="262" y="121" text-anchor="middle">8.6 km, 20 min</text></g>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <section class="ld-trust">
+    <h2 class="ld-h2">Your trip stays with your group</h2>
+    <div class="ld-trust-grid">
+      <div><b>Only people with the link</b><p>Trips aren't listed anywhere. Each link is a long random code, and guesses get blocked.</p></div>
+      <div><b>The organizer is in charge</b><p>They make the plan and can add a co-organizer or a money keeper. They can remove anyone.</p></div>
+      <div><b>Delete it any time</b><p>The organizer can delete the trip, its places, votes and expenses for everyone.</p></div>
+    </div>
+  </section>
+
+  <section class="ld-faq" id="faq">
+    <h2 class="ld-h2">Questions</h2>
+    <details><summary>Does it cost anything?</summary><p>No. Roamies is free to use.</p></details>
+    <details><summary>Does everyone need to sign in?</summary><p>Yes, with Google. That's how your friends see who added each place and who voted, and how only your group gets into the trip.</p></details>
+    <details><summary>Is there an app to download?</summary><p>No. It runs in the browser. On a phone you can add it to your home screen and it opens like an app.</p></details>
+    <details><summary>Where does it work?</summary><p>Anywhere. Place search and maps come from OpenStreetMap, so it works for a weekend in Goa or a week in Lisbon.</p></details>
+    <details><summary>What do you do with my data?</summary><p>We keep your name, email and profile picture so your group knows who's who, plus the trip details you add. Nothing is sold or shared. Read the <a href="privacy.html" target="_blank">privacy policy</a>.</p></details>
+  </section>
+
+  <section class="ld-final">
+    <div class="ld-final-art" id="signinArt" aria-hidden="true"></div>
+    <div class="ld-final-copy">
+      <h2 class="ld-final-title">Where's the group going next?</h2>
+      <p>Start a trip in under a minute and send the link.</p>
+      <div id="gsiBtn2" class="gsi-btn"></div>
+    </div>
+  </section>
+
+  <footer class="ld-foot">
+    <span class="ld-brand small"><img src="logo.svg" alt="" width="24" height="24"><b>Roamies</b></span>
+    <span>Made by Birat Datta</span>
+    <nav aria-label="Legal"><a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a></nav>
+  </footer>
 </main>
 
 <!-- ============ Start: create or join a trip ============ -->
