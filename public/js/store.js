@@ -26,6 +26,8 @@ export class RemoteStore {
   myTrips() { return call("GET", "trips").then((d) => d.trips); }
   deleteTrip(id) { return call("DELETE", `trips/${id}`); }
   removeMember(id, name) { return call("DELETE", `trips/${id}/members/${encodeURIComponent(name)}`); }
+  visit(id, placeId, name) { return call("POST", `trips/${id}/visits`, { placeId, name }); }
+  unvisit(id, placeId, name) { return call("DELETE", `trips/${id}/visits/${encodeURIComponent(placeId)}`, { name }); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
   setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
@@ -99,6 +101,7 @@ export class DemoStore {
     out.trip.isOrganizer = true;
     out.trip.isOwner = true;
     out.trip.myRole = "owner";
+    out.visits ||= [];
     out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
@@ -108,6 +111,8 @@ export class DemoStore {
   async version(id) { return load().trips[id]?.trip.version ?? 0; }
   async myTrips() { return null; } // demo: the list lives in this browser
   async deleteTrip(id) { const db = load(); delete db.trips[id]; save(db); return { ok: true }; }
+  visit(id, placeId, name) { return this._with(id, (t) => { t.visits ||= []; if (!t.visits.some((v) => v.place_id === placeId && v.member === name)) t.visits.push({ place_id: placeId, member: name, visited_at: new Date().toISOString() }); }); }
+  unvisit(id, placeId, name) { return this._with(id, (t) => { t.visits = (t.visits || []).filter((v) => !(v.place_id === placeId && v.member === name)); }); }
   removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
   letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }
   makeOrganizer() { return Promise.reject(new Error("Handing over needs the live app with sign-in.")); }

@@ -16,6 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const DAY_COLORS = ["#e8772e", "#2f6fe4", "#8e44ad", "#2f9e5b", "#d4a017", "#e84393", "#00939c", "#6d4c41", "#5c6bc0", "#c0392b"];
 const AV_COLORS = ["#e8772e", "#2b8a9a", "#8e5bb5", "#2f9e5b", "#c9574a", "#4a6fd1", "#b8862b"];
 const I = {
+  ticket: '<svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2.5 2.5 0 0 0 0 5v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2.5 2.5 0 0 0 0-5z"/><path d="M14 5v14" stroke-dasharray="2 2.5"/></svg>',
   pin: '<svg viewBox="0 0 24 24"><path d="M12 22s-7-6.4-7-12a7 7 0 0 1 14 0c0 5.6-7 12-7 12zm0-9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path fill="#e8772e" d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4L12 17.4l-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/></svg>',
   heartFill: '<svg viewBox="0 0 24 24"><path fill="#e0453a" d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
@@ -99,6 +100,75 @@ function dialog(html, wire) {
   $("dialog").onclick = (e) => { if (e.target === $("dialog")) close(); };
   wire?.(close);
   return close;
+}
+// ---- Trip tickets: every place the group has been prints a ticket ----
+const TK_COLOR = { beach: "#2b8a9a", sight: "#e8772e", food: "#d4483b", nature: "#2f9e5b", nightlife: "#6b4fc4", shopping: "#c2457a", stay: "#3a6fc4", other: "#5d6369" };
+function ticketsList() {
+  const v = S.data?.visits || [];
+  const first = new Map();
+  for (const x of v) { const f = first.get(x.place_id); if (!f || x.visited_at < f.at) first.set(x.place_id, { at: x.visited_at }); }
+  const list = [...first.entries()].map(([pid, f]) => ({ p: placeById(pid), at: f.at, who: [...new Set(v.filter((x) => x.place_id === pid).map((x) => x.member))] })).filter((x) => x.p);
+  list.sort((a, b) => a.at.localeCompare(b.at));
+  list.forEach((x, i) => (x.no = i + 1));
+  return list;
+}
+const visitedByMe = (pid) => (S.data?.visits || []).some((v) => v.place_id === pid && v.member === S.me);
+function tkBars(seed) { let h = hashStr(seed), out = ""; for (let i = 0; i < 26; i++) { h = (h * 1103515245 + 12345) >>> 0; const w = 1 + (h % 3); out += `<i style="height:${w * 2}px"></i>`; } return out; }
+function ticketHtml(tk, size = "") {
+  const { p, no, at, who } = tk;
+  const col = TK_COLOR[p.category] || TK_COLOR.other;
+  const d = new Date(at);
+  const di = planDayOf(p.id);
+  const date = d.toLocaleDateString(undefined, size === "mini" ? { day: "numeric", month: "short" } : { weekday: "short", day: "numeric", month: "short" });
+  return `<div class="ticket ${size}" style="--tk:${col}" data-ticket="${esc(p.id)}">
+    <div class="tk-main">
+      <div class="tk-art">${placeArt(p)}</div>
+      <div class="tk-top"><span class="tk-brand"><img src="logo.svg" alt="" width="18" height="18">Roamies</span><span class="tk-no">No. ${String(no).padStart(3, "0")}</span></div>
+      <h3 class="tk-name">${esc(p.name)}</h3>
+      <div class="tk-meta"><div><small>Trip</small><b>${esc(S.data.trip.name)}</b></div><div><small>Date</small><b>${esc(date)}</b></div>${di != null ? `<div><small>Day</small><b>${di + 1}</b></div>` : ""}</div>
+      <div class="tk-who">${who.slice(0, 5).map((n) => avatar(n, "xs")).join("")}<span>${esc(who.length > 2 ? `${who.slice(0, 2).join(", ")} +${who.length - 2}` : who.join(" & "))} ${who.length > 1 ? "were" : "was"} here</span></div>
+    </div>
+    <div class="tk-stub"><span class="tk-cat">${esc(CATEGORIES[p.category] || "Place")}</span><div class="tk-bars">${tkBars(p.id + at)}</div><span class="tk-admit">Admit ${who.length}</span></div>
+  </div>`;
+}
+// Draw a ticket as a picture to save or share
+async function ticketPng(tk) {
+  const { p, no, at, who } = tk, col = TK_COLOR[p.category] || TK_COLOR.other;
+  const W = 1080, H = 1350, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
+  const font = (w, s) => `${w} ${s}px Outfit, system-ui, sans-serif`;
+  g.fillStyle = "#dcedf5"; g.fillRect(0, 0, W, H);
+  const card = new Path2D(); card.roundRect(110, 120, 860, 1110, 48); g.save(); g.shadowColor = "rgba(31,74,90,.25)"; g.shadowBlur = 60; g.shadowOffsetY = 24; g.fillStyle = "#fff"; g.fill(card); g.restore();
+  g.save(); g.clip(card); g.fillStyle = col; g.globalAlpha = .12; g.fillRect(110, 120, 860, 560); g.restore();
+  const art = await new Promise((res) => { const img = new Image(); img.onload = () => res(img); img.onerror = () => res(null); const sv = placeArt(p); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(sv.includes("xmlns=") ? sv : sv.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')); });
+  if (art) g.drawImage(art, 190, 200, 700, 460);
+  g.fillStyle = "#16191d"; g.font = font(700, 34); g.fillText("Roamies", 170, 190); g.textAlign = "right"; g.fillStyle = col; g.fillText(`No. ${String(no).padStart(3, "0")}`, 910, 190); g.textAlign = "left";
+  g.fillStyle = "#16191d"; g.font = font(800, 78); const words = p.name.split(" "); let line = "", y = 770;
+  for (const w of words) { const t = line ? line + " " + w : w; if (g.measureText(t).width > 740 && line) { g.fillText(line, 170, y); y += 84; line = w; } else line = t; } g.fillText(line, 170, y);
+  const di = planDayOf(p.id), date = new Date(at).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  y += 90; g.font = font(500, 28); g.fillStyle = "#6c7177"; g.fillText("Trip", 170, y); g.fillText("Date", 560, y); if (di != null) g.fillText("Day", 820, y);
+  g.font = font(700, 36); g.fillStyle = "#16191d"; g.fillText(S.data.trip.name.slice(0, 22), 170, y + 46); g.fillText(date, 560, y + 46); if (di != null) g.fillText(String(di + 1), 820, y + 46);
+  g.setLineDash([14, 12]); g.strokeStyle = "#d6d9dc"; g.lineWidth = 4; g.beginPath(); g.moveTo(150, 1060); g.lineTo(930, 1060); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#dcedf5"; g.beginPath(); g.arc(110, 1060, 30, 0, 7); g.arc(970, 1060, 30, 0, 7); g.fill();
+  g.font = font(600, 30); g.fillStyle = "#33474f"; g.fillText(`${who.slice(0, 3).join(", ")}${who.length > 3 ? ` +${who.length - 3}` : ""} ${who.length > 1 ? "were" : "was"} here`, 170, 1140);
+  let h = hashStr(p.id + at), x = 700; g.fillStyle = "#16191d"; for (let i = 0; i < 34 && x < 910; i++) { h = (h * 1103515245 + 12345) >>> 0; const w = 2 + (h % 4) * 2; g.fillRect(x, 1105, w, 60); x += w + 4; }
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+async function saveTicket(tk) {
+  const blob = await ticketPng(tk);
+  const file = new File([blob], `roamies-ticket-${tk.no}.png`, { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: tk.p.name }); return; } catch {} }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function showTicket(pid, printing) {
+  const tk = ticketsList().find((x) => x.p.id === pid);
+  if (!tk) return;
+  dialog(`<div class="tk-dialog ${printing ? "printing" : ""}">${printing ? `<div class="tk-slot" aria-hidden="true"></div><p class="tk-printed">Ticket printed</p>` : ""}<div class="tk-feed">${ticketHtml(tk, "big")}</div>
+    <div class="tk-actions"><button class="btn orange big" id="tkSave">Save image</button><button class="btn ghost big" id="tkDone">Done</button></div></div>`,
+    (close) => { $("tkDone").onclick = close; $("tkSave").onclick = () => saveTicket(tk).catch(() => toast("Couldn't save the picture")); });
+}
+async function markVisited(pid, on) {
+  await busy(null, async () => { on ? await S.store.visit(S.tripId, pid, S.me) : await S.store.unvisit(S.tripId, pid, S.me); await reload(); });
+  if (on) showTicket(pid, true); else toast("Visit removed");
 }
 function confirmBox(text, yesLabel, { title = "", danger = false } = {}) {
   return new Promise((res) => {
@@ -407,6 +477,13 @@ const CAT_ORDER = ["all", "beach", "food", "sight", "nature", "nightlife", "shop
 function renderHome() {
   const { places, votes } = S.data;
   $("homeToday").innerHTML = todayCardHtml(); wireToday($("homeToday"));
+  const tks = ticketsList();
+  $("ticketsBox").hidden = !tks.length;
+  if (tks.length) {
+    $("ticketsCount").textContent = `${tks.length} place${tks.length > 1 ? "s" : ""}`;
+    $("ticketShelf").innerHTML = tks.slice().reverse().map((tk) => ticketHtml(tk, "mini")).join("");
+    $("ticketShelf").querySelectorAll("[data-ticket]").forEach((el) => (el.onclick = () => showTicket(el.dataset.ticket, false)));
+  }
   const present = new Set(places.map((p) => p.category));
   const cats = CAT_ORDER.filter((c) => c === "all" || present.has(c));
   if (!cats.includes(S.cat)) S.cat = "all";
@@ -602,6 +679,9 @@ function renderPlacePage(id, refresh) {
       <button class="n ${mine < 0 ? "mine" : ""}" id="pNo" aria-pressed="${mine < 0}">Skip it · ${t.no}</button>
     </div>
     <p class="who">${t.yesBy.length ? `Yes: ${esc(t.yesBy.join(", "))}` : "No yes votes yet"}${t.noBy.length ? ` · No: ${esc(t.noBy.join(", "))}` : ""}</p>
+    ${p.category !== "stay" ? (visitedByMe(p.id)
+      ? `<div class="visit-row done"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>You were here</b><small>Your ticket is in Trip tickets on Home.</small></span><button class="btn ghost" id="pTicket">See ticket</button><button class="link visit-undo" id="pUnvisit">Undo</button></div>`
+      : `<button class="visit-btn" id="pVisit"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>I've been here</b><small>Prints a ticket for your trip</small></span></button>`) : ""}
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
     ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
     ${isOrg() && S.data.trip.days > 1 && p.category !== "stay" ? `<label class="pin-row">Must do on <select id="pPin"><option value="">Any day</option>${Array.from({ length: S.data.trip.days }, (_, j) => `<option value="${j}" ${prefsNow().pins[p.id] === j ? "selected" : ""}>Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`).join("")}</select></label>` : ""}
@@ -628,6 +708,9 @@ function renderPlacePage(id, refresh) {
   }, { once: true }));
   $("pPin")?.addEventListener("change", (e) => { const pins = { ...prefsNow().pins }; if (e.target.value === "") delete pins[p.id]; else pins[p.id] = +e.target.value; savePrefsPatch({ pins }, e.target.value === "" ? "Unpinned" : `Pinned to Day ${+e.target.value + 1}. Tap Make the plan to apply.`); });
   $("pYes").onclick = () => castVote(p.id, 1);
+  $("pVisit")?.addEventListener("click", () => markVisited(p.id, true));
+  $("pTicket")?.addEventListener("click", () => showTicket(p.id, false));
+  $("pUnvisit")?.addEventListener("click", () => markVisited(p.id, false));
   $("pNo").onclick = () => castVote(p.id, -1);
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
   if ($("pDel")) $("pDel").onclick = async () => {

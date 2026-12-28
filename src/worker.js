@@ -79,6 +79,13 @@ const SCHEMA = [
      name TEXT,
      created_at TEXT NOT NULL,
      PRIMARY KEY (trip_id, user_id))`,
+  // Places someone in the group has been to: each one prints a trip ticket
+  `CREATE TABLE IF NOT EXISTS visits (
+     trip_id TEXT NOT NULL,
+     place_id TEXT NOT NULL,
+     member TEXT NOT NULL,
+     visited_at TEXT NOT NULL,
+     PRIMARY KEY (trip_id, place_id, member))`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
@@ -278,13 +285,14 @@ async function readTrip(db, id, user = null, authOn = false) {
   const banRows = await db.prepare("SELECT user_id, name, created_at FROM trip_bans WHERE trip_id = ? ORDER BY created_at").bind(id).all().catch(() => ({ results: [] }));
   const trip = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
   if (!trip) return null;
-  const [places, votes, members, expenses, org, feedback] = await db.batch([
+  const [places, votes, members, expenses, org, feedback, visits] = await db.batch([
     db.prepare("SELECT id, name, category, lat, lon, address, source_id, note, added_by, created_at FROM places WHERE trip_id = ? ORDER BY created_at").bind(id),
     db.prepare("SELECT place_id, voter, value FROM votes WHERE trip_id = ?").bind(id),
     db.prepare("SELECT name, joined_at, picture, upi, role, user_id IS NOT NULL AS signed_in FROM members WHERE trip_id = ? ORDER BY joined_at").bind(id),
     db.prepare("SELECT id, kind, description, amount, paid_by, split_json, category, spent_on, created_by, created_at, orig_amount, orig_currency, fx_rate, split_mode, meta_json, has_receipt FROM expenses WHERE trip_id = ? ORDER BY COALESCE(spent_on, substr(created_at, 1, 10)) DESC, created_at DESC").bind(id),
     db.prepare("SELECT name FROM members WHERE trip_id = ? AND user_id = ?").bind(id, trip.owner_id || ""),
     db.prepare("SELECT id, day, author, kind, text, created_at FROM plan_feedback WHERE trip_id = ? ORDER BY created_at DESC LIMIT 500").bind(id),
+    db.prepare("SELECT place_id, member, visited_at FROM visits WHERE trip_id = ? ORDER BY visited_at").bind(id),
   ]);
   const organizer = org.results[0];
   const isOwner = !authOn || !trip.owner_id || (!!user && trip.owner_id === user.id);
@@ -321,6 +329,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       return { ...m, organizer: owner, role: owner ? "owner" : (ROLES.includes(role) ? role : "member"), signedIn: !!signed_in };
     }),
     feedback: feedback.results,
+    visits: visits.results,
     removed: canRun ? banRows.results.map((b) => ({ userId: b.user_id, name: b.name, at: b.created_at })) : [],
     expenses: expenses.results.map(({ split_json, meta_json, ...e }) => ({ ...e, split: JSON.parse(split_json), meta: meta_json ? JSON.parse(meta_json) : null })),
   };
@@ -581,6 +590,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM expenses WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM receipts WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trip_bans WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
@@ -797,8 +807,25 @@ async function handleApi(request, env) {
     await db.batch([
       db.prepare("DELETE FROM places WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
       db.prepare("DELETE FROM votes WHERE place_id = ? AND trip_id = ?").bind(parts[3], tripId),
+      db.prepare("DELETE FROM visits WHERE place_id = ? AND trip_id = ?").bind(parts[3], tripId),
       bump(db, tripId),
     ]);
+    return json({ ok: true });
+  }
+
+  // POST /api/trips/:id/visits {placeId} -> "I've been here": prints my ticket for that place
+  // DELETE /api/trips/:id/visits/:placeId -> take my visit back
+  if (parts[2] === "visits" && (method === "POST" || (method === "DELETE" && parts[3]))) {
+    const placeId = method === "POST" ? text(body.placeId, 40) : text(decodeURIComponent(parts[3]), 40);
+    const who = me || text(body.name, 40);
+    if (!who) return bad("Join the trip first");
+    const pl = await db.prepare("SELECT id FROM places WHERE id = ? AND trip_id = ?").bind(placeId, tripId).first();
+    if (!pl) return bad("Place not found", 404);
+    if (method === "POST") {
+      await db.batch([db.prepare("INSERT OR IGNORE INTO visits (trip_id, place_id, member, visited_at) VALUES (?, ?, ?, ?)").bind(tripId, placeId, who, now), bump(db, tripId)]);
+      return json({ ok: true }, 201);
+    }
+    await db.batch([db.prepare("DELETE FROM visits WHERE trip_id = ? AND place_id = ? AND member = ?").bind(tripId, placeId, who), bump(db, tripId)]);
     return json({ ok: true });
   }
 

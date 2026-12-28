@@ -1241,3 +1241,61 @@ body.landing-on .app{max-width:none!important;height:100dvh!important;border-rad
 .ld-video{margin-top:28px;border-radius:28px;overflow:hidden;box-shadow:0 30px 70px #1f4a5a2e;background:#dcedf5;aspect-ratio:16/9;max-width:1100px}
 .ld-video video{width:100%;height:100%;display:block;object-fit:cover}
 @media (max-width:760px){.ld-watch{padding-top:64px}.ld-video{border-radius:20px}}
+
+/* ---------- trip tickets ---------- */
+.ticket{--tk:#e8772e;position:relative;display:flex;background:#fff;border-radius:22px;box-shadow:0 14px 34px rgba(31,74,90,.14),0 1px 3px rgba(31,74,90,.08);overflow:hidden;color:var(--ink);text-align:left;cursor:pointer;flex:none}
+.ticket .tk-main{flex:1;min-width:0;padding:14px 16px 14px;position:relative;background:linear-gradient(180deg,color-mix(in srgb,var(--tk) 14%,#fff) 0 46%,#fff 46%)}
+.ticket .tk-art{width:100%;aspect-ratio:320/210;margin:6px 0 4px}
+.ticket .tk-art svg{width:100%;height:100%;display:block}
+.ticket .tk-top{position:absolute;left:16px;right:16px;top:12px;display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700}
+.ticket .tk-brand{display:flex;align-items:center;gap:6px}
+.ticket .tk-brand img{border-radius:5px}
+.ticket .tk-no{color:var(--tk);font-variant-numeric:tabular-nums}
+.ticket .tk-name{margin:2px 0 8px;font-size:20px;line-height:1.15;font-weight:800;letter-spacing:-.01em}
+.ticket .tk-meta{display:flex;gap:14px;font-size:13px}
+.ticket .tk-meta small{display:block;color:var(--mute);font-size:11.5px}
+.ticket .tk-meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.ticket .tk-who{display:flex;align-items:center;margin-top:10px;font-size:12.5px;color:#41474d}
+.ticket .tk-who .avatar{margin-right:-6px;border:2px solid #fff;color:#fff}
+.ticket .tk-who span{margin-left:12px}
+.ticket .tk-stub{width:74px;flex:none;position:relative;border-left:2px dashed #dfe2e5;background:color-mix(in srgb,var(--tk) 8%,#fff);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:16px 0}
+.ticket .tk-stub::before,.ticket .tk-stub::after{content:"";position:absolute;left:-12px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 0 transparent}
+.ticket .tk-stub::before{top:-11px}.ticket .tk-stub::after{bottom:-11px}
+.ticket .tk-cat,.ticket .tk-admit{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;font-weight:700;color:var(--tk)}
+.ticket .tk-admit{color:var(--mute);font-weight:600}
+.ticket .tk-bars{display:flex;flex-direction:column;gap:2px;width:34px}
+.ticket .tk-bars i{display:block;background:var(--ink);border-radius:1px}
+.ticket.mini{width:280px}
+.ticket.mini .tk-name{font-size:17px}
+.ticket.mini .tk-stub{width:56px}
+.ticket.big{width:min(420px,100%)}
+.ticket.big .tk-name{font-size:26px}
+.tickets-box{margin-top:6px}
+.ticket-shelf{display:flex;gap:14px;overflow-x:auto;padding:6px 4px 18px;margin:0 -4px;scroll-snap-type:x mandatory;scrollbar-width:none}
+.ticket-shelf::-webkit-scrollbar{display:none}
+.ticket-shelf .ticket{scroll-snap-align:start}
+.ticket-shelf .ticket .tk-stub::before,.ticket-shelf .ticket .tk-stub::after{background:var(--bg)}
+/* the button on a place and its done state */
+.visit-btn{display:flex;align-items:center;gap:14px;width:100%;margin:12px 0 4px;padding:14px 16px;border:2px dashed #f0b78d;border-radius:20px;background:#fff7f0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:background-color .2s,transform .15s}
+.visit-btn:hover{background:#fff0e3}.visit-btn:active{transform:scale(.99)}
+.visit-btn b,.visit-row b{display:block;font-size:16px}
+.visit-btn small,.visit-row small{display:block;color:var(--mute);font-size:13px}
+.visit-ic{width:42px;height:42px;border-radius:14px;background:var(--orange);display:grid;place-items:center;flex:none}
+.visit-ic svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linejoin:round}
+.visit-row{display:flex;align-items:center;gap:12px;margin:12px 0 4px;padding:12px 14px;border-radius:20px;background:#eef7f1}
+.visit-row .visit-ic{background:var(--yes)}
+.visit-row .btn{background:#fff;min-height:40px}
+.visit-undo{color:var(--mute);font-size:14px}
+/* printing: the ticket feeds out of a slot */
+.tk-dialog{display:flex;flex-direction:column;align-items:center;gap:16px;position:relative}
+.tk-dialog .tk-feed{width:100%;display:flex;justify-content:center;overflow:hidden;padding:4px 6px 22px}
+.tk-slot{width:min(440px,100%);height:14px;border-radius:999px;background:linear-gradient(#16191d,#3a4148);box-shadow:inset 0 3px 4px rgba(0,0,0,.5);margin-bottom:-14px;position:relative;z-index:2}
+.tk-printed{margin:6px 0 -6px;font-weight:700;color:var(--orange);font-size:14px}
+.tk-dialog.printing .ticket{animation:tkPrint 1.6s steps(1) 0s 1 both,tkFeed 1.6s cubic-bezier(.3,.7,.3,1) both}
+@keyframes tkFeed{0%{transform:translateY(-100%)}12%{transform:translateY(-86%)}24%{transform:translateY(-70%)}36%{transform:translateY(-55%)}48%{transform:translateY(-40%)}60%{transform:translateY(-26%)}72%{transform:translateY(-12%)}88%{transform:translateY(2%)}100%{transform:translateY(0)}}
+@keyframes tkPrint{from{opacity:1}to{opacity:1}}
+.tk-dialog.printing .tk-printed{animation:fadeUp .4s 1.5s both}
+.tk-actions{display:grid;gap:8px;width:100%}
+@media (prefers-reduced-motion:reduce){.tk-dialog.printing .ticket{animation:none}}
+.ticket .tk-art{margin-top:22px}
+.ticket.mini .tk-art{margin-top:20px}
