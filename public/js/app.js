@@ -1,4 +1,5 @@
 import "./report.js";
+import { ti, tiInner } from "./icons.js";
 import { pickStore, pendingCount } from "./store.js";
 import { readExif, readVideoMeta, groupMedia } from "./media.js";
 import { drawOgCard } from "./ogcard.js";
@@ -38,19 +39,19 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const DAY_COLORS = ["#e8772e", "#2f6fe4", "#8e44ad", "#2f9e5b", "#d4a017", "#e84393", "#00939c", "#6d4c41", "#5c6bc0", "#c0392b"];
 const AV_COLORS = ["#e8772e", "#2b8a9a", "#8e5bb5", "#2f9e5b", "#c9574a", "#4a6fd1", "#b8862b"];
 const I = {
-  ticket: '<svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2.5 2.5 0 0 0 0 5v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2.5 2.5 0 0 0 0-5z"/><path d="M14 5v14" stroke-dasharray="2 2.5"/></svg>',
-  pin: '<svg viewBox="0 0 24 24"><path d="M12 22s-7-6.4-7-12a7 7 0 0 1 14 0c0 5.6-7 12-7 12zm0-9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg>',
-  star: '<svg viewBox="0 0 24 24"><path fill="#e8772e" d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4L12 17.4l-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/></svg>',
-  heartFill: '<svg viewBox="0 0 24 24"><path fill="#e0453a" d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
-  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
-  cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
-  people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.5a3 3 0 0 1 0 5.6M18 14.6c1.9.6 3 2.4 3 4.9"/></svg>',
-  route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/></svg>',
-  review: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z"/></svg>',
-  spark: '<svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg>',
+  ticket: ti("ticket"),
+  pin: ti("pin"),
+  star: ti("star", "c-orange"),
+  heartFill: ti("heart-fill", "c-red"),
+  heart: ti("heart"),
+  cal: ti("calendar"),
+  people: ti("users"),
+  route: ti("route"),
+  review: ti("star-o"),
+  spark: ti("sparkles"),
 };
 const CAT_ICON = {
-  all: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="2"/><circle cx="17" cy="7" r="2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>',
+  all: ti("category"),
 };
 
 const S = {
@@ -140,16 +141,16 @@ function ago(iso) {
 }
 const whenText = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const canEditOwn = (by) => (by && by === S.me) || isOrg();
-const X_ICON = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const X_ICON = ti("x");
 const XI = {
-  bag: '<svg viewBox="0 0 24 24"><rect x="4" y="7.5" width="16" height="12.5" rx="3"/><path d="M9 7.5V6a3 3 0 0 1 6 0v1.5M4 12.5h16"/></svg>',
-  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
-  poll: '<svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
-  send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-7-6 16-3-6.5z"/><path d="M11 14.5L20 5"/></svg>',
-  live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg>',
-  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  bag: ti("luggage"),
+  bell: ti("bell"),
+  poll: ti("chart-bar"),
+  send: ti("send"),
+  live: ti("broadcast"),
+  check: ti("check"),
 };
-const dots = (id, attrs = "") => `<button class="round sm xmenu" ${attrs} aria-label="More" data-menu="${esc(id)}"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg></button>`;
+const dots = (id, attrs = "") => `<button class="round sm xmenu" ${attrs} aria-label="More" data-menu="${esc(id)}">${ti("dots")}</button>`;
 
 // ---- Plan tab: Days | Packing | Reminders ----
 S.planPart = "days";
@@ -565,7 +566,7 @@ function replanFromHere() {
 }
 
 // ---- Ratings: stars for places you've been ----
-const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7z"/></svg>';
+const STAR_SVG = ti("star");
 const ratingsOf = (pid) => (S.data.ratings || []).filter((x) => x.place_id === pid);
 function groupRating(pid) { const rs = ratingsOf(pid); return rs.length ? { avg: rs.reduce((a, x) => a + x.stars, 0) / rs.length, n: rs.length } : null; }
 const myStars = (pid) => ratingsOf(pid).find((x) => x.member === S.me)?.stars || 0;
@@ -578,7 +579,7 @@ function ratingHtml(p) {
 }
 
 // ---- Send a day's plan to WhatsApp ----
-const WA_IC = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#25d366" d="M12 2.2A9.7 9.7 0 0 0 3.6 16.9L2.3 21.7l4.9-1.3A9.7 9.7 0 1 0 12 2.2z"/><path fill="#fff" d="M17.3 14.4c-.3-.1-1.7-.8-1.9-.9-.3-.1-.5-.1-.7.1l-.9 1.1c-.2.2-.3.2-.6.1-1.6-.8-2.7-1.5-3.8-3.3-.3-.5.3-.4.8-1.4.1-.2 0-.4 0-.5l-.9-2.1c-.2-.5-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.4s1 2.8 1.2 3c.1.2 2 3.1 4.9 4.3 1.8.8 2.5.8 3.4.7.6-.1 1.7-.7 1.9-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.5-.3z"/></svg>';
+const WA_IC = ti("whatsapp", "c-wa");
 const waHref = (text) => `https://wa.me/?text=${encodeURIComponent(text)}`;
 function dayShareText(di) {
   const t = S.data.trip, items = dayItems(t.plan.days[di], di);
@@ -593,8 +594,8 @@ function dayShareText(di) {
 }
 
 // ---- Scan a bill, gallery ----
-const SCAN_IC = '<svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8.5 9h7M8.5 12h7M8.5 15h4"/></svg>';
-const GAL_IC = '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="7" rx="2"/><rect x="13.5" y="4" width="7" height="7" rx="2"/><rect x="3.5" y="14" width="7" height="6" rx="2"/><rect x="13.5" y="14" width="7" height="6" rx="2"/></svg>';
+const SCAN_IC = ti("scan");
+const GAL_IC = ti("grid");
 
 // ---- Trip Wrapped: a story-style recap to save or share ----
 const tripOver = () => { const t = S.data.trip; if (!t.startDate || !t.plan) return false; const last = new Date(t.startDate + "T12:00:00"); last.setDate(last.getDate() + t.days - 1); return last.toISOString().slice(0, 10) <= (qp.get("today") || todayISO()); };
@@ -737,13 +738,13 @@ function wireTripNotes() {
 
 // ---- Trip documents (in the trip's Google Drive) ----
 const DOC_ICON = {
-  tickets: '<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.5a2.5 2.5 0 0 0 0 5V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.5a2.5 2.5 0 0 0 0-5z"/><path d="M14.5 6v12" stroke-dasharray="2 2.4"/></svg>',
-  stay: '<svg viewBox="0 0 24 24"><path d="M3 18V8M3 14h18v4M21 18v-5a3 3 0 0 0-3-3h-7v4"/><circle cx="7" cy="11" r="1.8"/></svg>',
-  ids: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 15.5c.6-1.4 1.7-2 3-2s2.4.6 3 2M14.5 10h3.5M14.5 13h3"/></svg>',
-  other: '<svg viewBox="0 0 24 24"><path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5M9.5 12.5h6M9.5 15.5h6"/></svg>',
+  tickets: ti("ticket"),
+  stay: ti("bed"),
+  ids: ti("id"),
+  other: ti("file-text"),
 };
 const DOC_CAT = { tickets: "Tickets", stay: "Stay", ids: "IDs & visas", other: "Other" };
-const LOCK = '<svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
+const LOCK = ti("lock");
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const docUrl = (d, what, dl) => `/api/trips/${S.tripId}/docs/${d.id}/${what}${dl ? "?dl=1" : ""}`;
 function renderDocs() {
@@ -1207,7 +1208,7 @@ let installEvt = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; renderInstallCard(); });
 addEventListener("appinstalled", () => { installEvt = null; renderInstallCard(); toast("Roamies is on your home screen"); });
 const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-const INSTALL_ICON = '<svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 7.5v7M9 12l3 3 3-3M10.5 18.5h3"/></svg>';
+const INSTALL_ICON = ti("device-mobile-down");
 function renderInstallCard() {
   for (const id of ["installCard", "installHome"]) {
     const box = $(id); if (!box) continue;
@@ -1228,7 +1229,7 @@ async function installApp() {
   // iPhone and iPad: Safari has no install button, so show the two taps
   dialog(`<h2 class="h2">Add Roamies to your Home Screen</h2>
     <ol class="ios-steps">
-      <li><span class="ios-n">1</span><span>Tap the <b>Share</b> button <svg viewBox="0 0 24 24" class="ios-ic"><path d="M12 3v12M8 7l4-4 4 4M6 11H5v10h14V11h-1"/></svg> at the bottom of Safari (top right on iPad).</span></li>
+      <li><span class="ios-n">1</span><span>Tap the <b>Share</b> button ${ti("share-ios", "ios-ic")} at the bottom of Safari (top right on iPad).</span></li>
       <li><span class="ios-n">2</span><span>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</span></li>
       <li><span class="ios-n">3</span><span>Open Roamies from your Home Screen. Turn on notifications there to get reminders.</span></li>
     </ol>
@@ -1286,9 +1287,9 @@ function wireOffline() {
 // ---- Trip photos & videos: kept in a Google Drive, sorted by day, place and person ----
 const PH = { tripId: null, data: null, by: "day", queue: [], loading: null };
 const PH_ICON = {
-  drive: '<svg viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.7 4.7 0 0 0 7 18.5z"/><path d="M12 15.5v-5M9.8 12.6L12 10.4l2.2 2.2"/></svg>',
-  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
-  up: '<svg viewBox="0 0 24 24"><path d="M12 16V4M6.5 9.5L12 4l5.5 5.5M4.5 15.5V19a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3.5"/></svg>',
+  drive: ti("cloud-upload"),
+  play: ti("play"),
+  up: ti("upload"),
 };
 async function loadPhotos(force) {
   if (!S.data) return;
@@ -1355,11 +1356,11 @@ function renderQueue() {
   $("phQueue").innerHTML = q.map((u) => `<div class="ph-q ${u.state}"><span class="ph-qname">${esc(u.file.name)}</span><span class="ph-qbar"><i style="width:${Math.round(u.pct * 100)}%"></i></span><span class="ph-qstate">${u.state === "done" ? "Uploaded" : u.state === "error" ? esc(u.error) : u.state === "wait" ? "Waiting" : Math.round(u.pct * 100) + "%"}</span></div>`).join("");
 }
 const PHI = {
-  group: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3.2 2.5-5.3 5.5-5.3s5.5 2.1 5.5 5.3"/><path d="M15.5 6a3 3 0 0 1 0 5.6M17.5 14.4c1.8.6 3 2.4 3 5.1"/></svg>',
-  me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c0-3.8 3.1-6.3 7-6.3s7 2.5 7 6.3"/></svg>',
-  swap: '<svg viewBox="0 0 24 24"><path d="M5 8.5h13M14.5 5l3.5 3.5-3.5 3.5M19 15.5H6M9.5 12L6 15.5 9.5 19"/></svg>',
-  unlink: '<svg viewBox="0 0 24 24"><path d="M10 13.8a4 4 0 0 0 5.7.2l2.6-2.6a4 4 0 0 0-5.7-5.7l-.9.9M14 10.2a4 4 0 0 0-5.7-.2l-2.6 2.6a4 4 0 0 0 5.7 5.7l.9-.9M4 4l16 16"/></svg>',
-  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  group: ti("users-group"),
+  me: ti("user"),
+  swap: ti("arrows-exchange"),
+  unlink: ti("unlink"),
+  plus: ti("plus"),
 };
 function phChangeDialog() {
   const { trip, me, dest } = PH.data.drive;
@@ -1770,7 +1771,7 @@ function pfSummary(f) {
   if (f.types.length) bits.push(f.types.map((k) => (CATEGORIES[k] || "Other").toLowerCase()).join(", "));
   return bits.join(" · ");
 }
-const FILTER_ICON = '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>';
+const FILTER_ICON = ti("adjustments");
 function openFilterSheet(after) {
   let f = pfGet();
   const base = S.data.trip.base;
@@ -2204,12 +2205,12 @@ function openPlace(id) {
 }
 
 const WX_ICON = {
-  sun: '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="7" fill="#f9c74f"/><g stroke="#f9c74f" stroke-width="2.5" stroke-linecap="round"><path d="M16 3v3M16 26v3M3 16h3M26 16h3M6.8 6.8l2.1 2.1M23.1 23.1l2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"/></g></svg>',
-  cloud: '<svg viewBox="0 0 32 32"><circle cx="12" cy="11" r="6" fill="#f9c74f"/><path d="M9 25h15a5 5 0 0 0 0-10 7 7 0 0 0-13 2 4 4 0 0 0-2 8z" fill="#cfd8e3"/></svg>',
-  rain: '<svg viewBox="0 0 32 32"><circle cx="12" cy="9" r="5" fill="#f9c74f"/><path d="M8 20h15a5 5 0 0 0 0-10 7 7 0 0 0-13 2 4 4 0 0 0-2 8z" fill="#cfd8e3"/><path d="M11 23l-2 4M17 23l-2 4M23 23l-2 4" stroke="#7fb6e3" stroke-width="2" stroke-linecap="round"/></svg>',
-  fog: '<svg viewBox="0 0 32 32"><path d="M5 12h22M3 17h26M6 22h20" stroke="#aab4bf" stroke-width="2.5" stroke-linecap="round"/></svg>',
-  snow: '<svg viewBox="0 0 32 32"><path d="M8 18h15a5 5 0 0 0 0-10 7 7 0 0 0-13 2 4 4 0 0 0-2 8z" fill="#cfd8e3"/><g fill="#9cc3e8"><circle cx="11" cy="24" r="1.8"/><circle cx="17" cy="26" r="1.8"/><circle cx="23" cy="24" r="1.8"/></g></svg>',
-  storm: '<svg viewBox="0 0 32 32"><path d="M8 18h15a5 5 0 0 0 0-10 7 7 0 0 0-13 2 4 4 0 0 0-2 8z" fill="#aab4bf"/><path d="M17 18l-4 6h4l-3 6" stroke="#f9c74f" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>',
+  sun: ti("sun", "wx-ic wx-sun"),
+  cloud: ti("cloud", "wx-ic wx-cloud"),
+  rain: ti("cloud-rain", "wx-ic wx-rain"),
+  fog: ti("mist", "wx-ic wx-cloud"),
+  snow: ti("snowflake", "wx-ic wx-snow"),
+  storm: ti("cloud-storm", "wx-ic wx-storm"),
 };
 function weatherCard(w) {
   if (w === undefined) return `<div class="weather"><div class="na">Checking the weather…</div></div>`;
@@ -2388,18 +2389,18 @@ const ROLE_INFO = {
   member: { label: "Member", desc: "Votes, adds places and expenses, and comments on days." },
 };
 const ROLE_ICON = {
-  co: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg>',
-  money: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 15h2"/></svg>',
-  member: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+  co: ti("star-o"),
+  money: ti("wallet"),
+  member: ti("user"),
 };
 const roleOf = (n) => S.data?.members.find((m) => m.name === n)?.role || "member";
 const prefsNow = () => cleanPrefs(S.data?.trip.prefs);
 const MODE_LABEL = { drive: "Car or scooter", walk: "Walking", transit: "Public transport" };
-const MODE_ICON = { drive: I.route, walk: '<svg viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="2"/><path d="M10 21l2-6 3 3v3M8 12l3-4 3 2 2 3M11 8l-2 5"/></svg>', transit: '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/></svg>' };
+const MODE_ICON = { drive: ti("car"), walk: ti("walk"), transit: ti("bus") };
 const KIND_ICON = {
-  flight: '<path d="M2.5 13.5l19-6-6 13.5-3-6.5z M12.5 14.5l9-7"/>', train: '<rect x="6" y="3" width="12" height="14" rx="3"/><path d="M6 10h12M9 21l1.5-4M15 21l-1.5-4"/>',
-  checkin: '<path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/>', transport: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-8h5l3 8M12 9l-1-3h-3"/>',
-  meal: '<path d="M7 3v8M5 3v4a2 2 0 0 0 4 0V3M7 11v10M17 3c-2.2 1.6-2.2 6.4 0 8v10"/>', free: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', other: '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.5"/>',
+  flight: tiInner("plane"), train: tiInner("train"),
+  checkin: tiInner("key"), transport: tiInner("car"),
+  meal: tiInner("tools-kitchen"), free: tiInner("coffee"), other: tiInner("dots-circle"),
 };
 const kindIcon = (k) => `<span class="k-ic k-${esc(k || "other")}"><svg viewBox="0 0 24 24">${KIND_ICON[k] || KIND_ICON.other}</svg></span>`;
 const itemName = (it) => (it.type === "place" ? placeById(it.placeId)?.name || "Removed place" : it.title);
@@ -2639,7 +2640,7 @@ function editStays() {
   S._stayDraft = { ...pr.stays };
   dialog(`<h2 class="h1 dlg-title">Where are you sleeping?</h2><p class="dlg-text">Pick a stay for each night. Make the plan puts places on days near that night's stay, and moving days start at the old stay and end at the new one.</p>
     <ul class="nights-list" id="nList">${rows()}</ul>
-    <div class="search-wrap" style="margin:12px 0"><svg class="s-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="nSearch" class="pill-input" placeholder="Add another hotel or area" autocomplete="off"><ul id="nSearchList" class="suggest" hidden></ul></div>
+    <div class="search-wrap" style="margin:12px 0">${ti("search", "s-icon")}<input id="nSearch" class="pill-input" placeholder="Add another hotel or area" autocomplete="off"><ul id="nSearchList" class="suggest" hidden></ul></div>
     <button class="btn orange big" id="nSave">Save stays</button>
     ${Object.keys(pr.stays).length ? `<button class="btn ghost big" id="nReset" style="margin-top:8px">Same stay every night</button>` : ""}`, (close) => {
     $("dialog").onclick = null;
@@ -2886,14 +2887,14 @@ function renderDayPage(di, refresh) {
             <div class="grow">${p ? `<button class="nm" data-place="${esc(p.id)}"><b>${esc(p.name)}</b></button><small>${esc(CATEGORIES[p.category] || "Place")}</small>` : `<b>${esc(it.title)}</b><small>${esc(CUSTOM_KINDS[it.kind] || "")}${it.auto ? " · suggested" : ""}</small>`}
               ${it.with?.length ? `<span class="with-tag">Only ${esc(it.with.join(", "))}</span>` : ""}
               ${it.locked ? `<span class="lock-tag">Locked</span>` : ""}</div>
-            ${p ? `<a class="round sm-round" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open ${esc(p.name)} in Google Maps" href="${esc(googleSearchLink(p, S.data.trip.destination))}"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></a>` : ""}
+            ${p ? `<a class="round sm-round" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open ${esc(p.name)} in Google Maps" href="${esc(googleSearchLink(p, S.data.trip.destination))}">${ti("pin")}</a>` : ""}
           </div>
           ${it.note ? `<p class="tl-note-text">${esc(it.note)}</p>` : ""}
           ${org ? `<div class="tl-tools">
             <button class="tool icon" data-up="${k}" ${k === 0 ? "disabled" : ""} aria-label="Move earlier" title="Move earlier">↑</button>
             <button class="tool icon" data-down="${k}" ${k === items.length - 1 ? "disabled" : ""} aria-label="Move later" title="Move later">↓</button>
             <select class="tool" data-dur="${k}" aria-label="How long">${[15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300].concat(it.dur || []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === it.dur ? "selected" : ""}>${v < 60 ? `${v} min` : `${Math.floor(v / 60)} h${v % 60 ? ` ${v % 60}` : ""}`}</option>`).join("")}</select>
-            <button class="tool more" data-more="${k}" aria-label="More options for ${esc(itemName(it))}"><span class="more-l">More</span><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+            <button class="tool more" data-more="${k}" aria-label="More options for ${esc(itemName(it))}"><span class="more-l">More</span>${ti("dots")}</button>
           </div>` : ""}
         </div>
       </li>`; }).join("")}</ol>
@@ -2933,11 +2934,11 @@ function renderDayPage(di, refresh) {
 }
 
 const SM_IC = {
-  lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
-  who: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.5a3 3 0 0 1 0 5.6M18 14.6c1.9.6 3 2.4 3 4.9"/></svg>',
-  move: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M10 15h5M13 13l2 2-2 2"/></svg>',
-  del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
-  chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  lock: ti("lock"),
+  who: ti("users"),
+  move: ti("calendar-share"),
+  del: ti("trash"),
+  chev: ti("chevron-right"),
 };
 // One stop's extra options (organizer): note, lock, who, move, remove.
 function stopMenu(di, k) {
@@ -3012,13 +3013,13 @@ function addToDayDialog(di) {
 
 // ---- money tab: split costs like Splitwise ----------------------------------------------------
 const EXP_ICON = {
-  food: '<path d="M7 3v8M5 3v4a2 2 0 0 0 4 0V3M7 11v10M17 3c-2.2 1.6-2.2 6.4 0 8v10"/>',
-  stay: '<path d="M3 18.5V10M3 14.5h18v4M21 14.5V12a2 2 0 0 0-2-2h-7v4.5M7 12.2a1.6 1.6 0 1 0 0-.01"/>',
-  travel: '<path d="M5 16h14l-1.6-5.4A2 2 0 0 0 15.5 9h-7a2 2 0 0 0-1.9 1.6zM5 16v3M19 16v3"/><circle cx="8" cy="16" r=".6"/><circle cx="16" cy="16" r=".6"/>',
-  fun: '<path d="M12 3.5l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z"/>',
-  shopping: '<path d="M6 8h12l-1 12H7zM9 8V6.5a3 3 0 0 1 6 0V8"/>',
-  other: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
-  payment: '<path d="M4 9h15l-3.5-3.5M20 15H5l3.5 3.5"/>',
+  food: tiInner("tools-kitchen"),
+  stay: tiInner("bed"),
+  travel: tiInner("car"),
+  fun: tiInner("confetti"),
+  shopping: tiInner("shopping-bag"),
+  other: tiInner("receipt"),
+  payment: tiInner("cash"),
 };
 const EXP_COLOR = { food: "#e8772e", stay: "#2b8a9a", travel: "#4a6fd1", fun: "#8e5bb5", shopping: "#c9574a", other: "#6c7177", payment: "#2f9e5b" };
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "THB", "IDR", "LKR", "NPR", "MYR", "VND", "JPY", "AUD", "CAD", "CHF"];
@@ -3098,7 +3099,7 @@ function renderMoney() {
         const payee = memberOf(p.to);
         const upi = p.from === S.me && cur === "INR" ? upiLink({ upi: payee?.upi, name: p.to, amount: p.amount, note: `${trip.name} on Roamies` }) : null;
         return `<li class="${upi ? "has-upi" : ""}" style="--i:${i}">
-        <div class="duo-av">${avatar(p.from, "sm")}<svg viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></svg>${avatar(p.to, "sm")}</div>
+        <div class="duo-av">${avatar(p.from, "sm")}${ti("arrow-right")}${avatar(p.to, "sm")}</div>
         <div class="grow"><b>${esc(p.from === S.me ? "You" : p.from)} pay${p.from === S.me ? "" : "s"} ${esc(p.to === S.me ? "you" : p.to)}</b><span>${money(p.amount)}</span></div>
         <div class="settle-acts">${upi ? `<a class="btn orange upi-btn" href="${esc(upi)}">Pay with UPI</a>` : ""}<button class="btn ghost" data-settle="${i}">${upi ? "Mark paid" : "Record"}</button></div></li>`; }).join("")}</ul>
         ${pays.some((p) => p.from === S.me && cur === "INR" && memberOf(p.to)?.upi) ? `<p class="hint small">After paying in your UPI app, tap Mark paid. Roamies can't see bank transfers.</p>` : ""}`
@@ -3359,7 +3360,7 @@ function expenseForm(existing, opts = {}) {
       $("fItems").innerHTML = st.items.map((it, k) => `<div class="item" data-k="${k}">
           <div class="item-top"><input class="it-name" placeholder="Item ${k + 1}, e.g. Prawn curry" maxlength="60" value="${esc(it.name)}">
             <div class="amt-wrap sm"><span>${esc(sym())}</span><input class="it-amt" inputmode="decimal" placeholder="0" value="${esc(it.amount)}"></div>
-            <button type="button" class="round sm-round it-del" aria-label="Remove item"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+            <button type="button" class="round sm-round it-del" aria-label="Remove item">${ti("x")}</button></div>
           <div class="it-people">${people.map((n) => `<button type="button" class="chip xs ${it.people.has(n) ? "on" : ""}" data-n="${esc(n)}">${esc(n)}</button>`).join("")}</div>
         </div>`).join("") + `<button type="button" class="btn ghost" id="itAdd">+ Add item</button>
         <label class="extra-l">Tax, service & tip <div class="amt-wrap sm"><span>${esc(sym())}</span><input id="itExtra" inputmode="decimal" placeholder="0" value="${esc(st.extra)}"></div></label>`;
@@ -3490,7 +3491,7 @@ function renderGroup() {
     const mem = members.find((m) => m.name === n);
     const role = mem?.organizer ? "owner" : mem?.role || "member";
     const canManage = isOrg() && mem && role !== "owner" && n !== S.me;
-    return `<li data-person="${esc(n)}" class="tappable">${avatar(n, "sm")}<div class="grow"><b class="name-line">${esc(n)}${n === S.me ? " (you)" : ""}${role !== "member" ? `<span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>` : ""}</b><span>${added} added · ${voted} votes</span></div>${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
+    return `<li data-person="${esc(n)}" class="tappable">${avatar(n, "sm")}<div class="grow"><b class="name-line">${esc(n)}${n === S.me ? " (you)" : ""}${role !== "member" ? `<span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>` : ""}</b><span>${added} added · ${voted} votes</span></div>${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}">${ti("dots")}</button>` : ""}</li>`;
   }).join("") + (trip.groupSize && names.size < trip.groupSize ? `<li><span class="avatar sm" style="background:#c9cdd1">+${trip.groupSize - names.size}</span><div><b>Still to join</b><span>Send them the link above</span></div></li>` : "");
 }
 function wirePeople() {
@@ -3524,8 +3525,8 @@ function manageMember(n) {
     ${owner && manage ? `<p class="person-label">Role</p><div class="role-list">${["member", "co", "money"].map(roleRow).join("")}</div>
       ${!signedIn ? `<p class="hint">${esc(n)} hasn't signed in to this trip yet, so they can't get a role.</p>` : ""}` : ""}
     <div class="person-actions">
-      ${owner && manage && signedIn ? `<button class="person-act" data-a="org"><span class="grow"><b>Hand over the trip</b><small>Make ${esc(n)} the organizer. You stay on as co-organizer.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
-      ${canRemove ? `<button class="person-act danger" data-a="remove"><span class="grow"><b>Remove from trip</b><small>Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : `<p class="hint">Only ${esc(orgName())} can remove a co-organizer.</p>`}
+      ${owner && manage && signedIn ? `<button class="person-act" data-a="org"><span class="grow"><b>Hand over the trip</b><small>Make ${esc(n)} the organizer. You stay on as co-organizer.</small></span>${ti("chevron-right")}</button>` : ""}
+      ${canRemove ? `<button class="person-act danger" data-a="remove"><span class="grow"><b>Remove from trip</b><small>Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></span>${ti("chevron-right")}</button>` : `<p class="hint">Only ${esc(orgName())} can remove a co-organizer.</p>`}
     </div>`,
     (close) => {
       const box = $("personDetail");
@@ -3560,7 +3561,7 @@ function manageMember(n) {
 function personDetail(n, what) {
   const { places, votes, expenses } = S.data;
   const you = n === S.me;
-  const item = (inner, attr) => `<li><button class="pd-row" ${attr}>${inner}<svg class="pd-go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></li>`;
+  const item = (inner, attr) => `<li><button class="pd-row" ${attr}>${inner}${ti("chevron-right", "pd-go")}</button></li>`;
   const art = (p) => `<span class="pd-art">${placeArt(p)}</span>`;
   if (what === "places") {
     const list = places.filter((p) => p.added_by === n).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
@@ -3651,7 +3652,7 @@ function renderRecent(list) {
   $("recent").innerHTML = list.length
     ? `<div class="sec-head" style="margin-top:6px"><h2 class="h1">Your trips</h2></div>` + list.map((t, i) => `<div class="trip-row" data-id="${esc(t.id)}" role="button" tabindex="0" style="--i:${i}">
         <div class="mini-art">${sceneSvg(cats[i % cats.length], t.id)}</div><div class="grow"><b>${esc(t.name)}</b><span>${esc(t.destination)}</span></div>
-        <button class="round sm-round" data-menu="${esc(t.id)}" aria-label="More for ${esc(t.name)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div>`).join("")
+        <button class="round sm-round" data-menu="${esc(t.id)}" aria-label="More for ${esc(t.name)}">${ti("dots")}</button></div>`).join("")
     : "";
   $("recent").querySelectorAll(".trip-row").forEach((el) => {
     const t = list.find((x) => x.id === el.dataset.id);
@@ -3938,7 +3939,7 @@ const LD_PLACES = [
 function landingDemo() {
   const mine = landingDemo.mine ||= {};
   const tally = (p) => ({ yes: p.yes + (mine[p.id] === "yes" ? 1 : 0), no: p.no + (mine[p.id] === "no" ? 1 : 0) });
-  const icon = { yes: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', no: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>' };
+  const icon = { yes: ti("check"), no: ti("x") };
   $("ldVotes").innerHTML = LD_PLACES.map((p) => { const t = tally(p); return `<li>
       <div class="ld-thumb">${placeArt({ id: `ld-${p.id}`, name: p.name, category: p.category })}</div>
       <div class="grow"><b>${esc(p.name)}</b><span>${t.yes} yes, ${t.no} no${p.far ? ", 2 h away" : ""}</span></div>

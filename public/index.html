@@ -34,7 +34,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
 <!-- Fetch every part of the app at once instead of one after another -->
-<link rel="modulepreload" href="/js/app.js"><link rel="modulepreload" href="/js/report.js"><link rel="modulepreload" href="/js/store.js"><link rel="modulepreload" href="/js/art.js"><link rel="modulepreload" href="/js/itinerary.js"><link rel="modulepreload" href="/js/providers.js"><link rel="modulepreload" href="/js/money.js"><link rel="modulepreload" href="/js/planner.js"><link rel="modulepreload" href="/js/media.js"><link rel="modulepreload" href="/js/ogcard.js"><link rel="modulepreload" href="/js/sample.js">
+<link rel="modulepreload" href="/js/app.js"><link rel="modulepreload" href="/js/report.js"><link rel="modulepreload" href="/js/icons.js"><link rel="modulepreload" href="/js/store.js"><link rel="modulepreload" href="/js/art.js"><link rel="modulepreload" href="/js/itinerary.js"><link rel="modulepreload" href="/js/providers.js"><link rel="modulepreload" href="/js/money.js"><link rel="modulepreload" href="/js/planner.js"><link rel="modulepreload" href="/js/media.js"><link rel="modulepreload" href="/js/ogcard.js"><link rel="modulepreload" href="/js/sample.js">
 </head>
 <body>
 <div class="app">
@@ -224,10 +224,10 @@
     <header class="head">
       <button class="head-title" id="tripSwitch" title="All trips">
         <small>Trip</small>
-        <span><b id="tName"></b><svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M0 0h12L6 8z" fill="currentColor"/></svg></span><span class="sr-only">, switch trip</span>
+        <span><b id="tName"></b><svg class="ti t-caret" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6 -6"/></svg></span><span class="sr-only">, switch trip</span>
       </button>
       <button class="round" id="shareBtn" aria-label="Invite friends">
-        <svg viewBox="0 0 24 24"><path d="M15 8a3 3 0 1 0-2.8-4M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12 6a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg>
+        <svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0"/> <path d="M16 19h6"/> <path d="M19 16v6"/> <path d="M6 21v-2a4 4 0 0 1 4 -4h4"/></svg>
       </button>
       <button class="avatar" id="meAvatar" aria-label="Your settings"></button>
     </header>
@@ -245,12 +245,12 @@
 
     <div class="search-row">
       <div class="search-wrap grow">
-        <svg class="s-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <svg class="ti s-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/> <path d="M21 21l-6 -6"/></svg>
         <input id="addInput" class="pill-input" placeholder="Search a place to add" maxlength="120" autocomplete="off">
         <ul id="addList" class="suggest" hidden></ul>
       </div>
       <button class="round big" id="filterBtn" aria-label="Filter by vote">
-        <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+        <svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M4 6l8 0"/> <path d="M16 6l4 0"/> <path d="M6 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M4 12l2 0"/> <path d="M10 12l10 0"/> <path d="M15 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M4 18l11 0"/> <path d="M19 18l1 0"/></svg>
         <i id="filterDot" class="dot" hidden></i>
       </button>
     </div>
@@ -282,19 +282,19 @@
     <div id="planDays">
     <div id="todayBox" class="today-box"></div>
     <div class="stay-card">
-      <div class="stay-ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg></div>
+      <div class="stay-ic"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l-2 0l9 -9l9 9l-2 0"/> <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7"/> <path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6"/></svg></div>
       <div class="grow"><small>Where you're staying</small><b id="baseName">Not set yet</b></div>
       <button class="btn ghost org-only" id="stayChange">Change</button>
     </div>
     <button class="link stays-btn" id="staysBtn" hidden>Staying somewhere else some nights?</button>
     <div class="search-row org-only">
       <div class="search-wrap grow">
-        <svg class="s-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <svg class="ti s-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/> <path d="M21 21l-6 -6"/></svg>
         <input id="baseInput" class="pill-input" placeholder="Search your hotel or area" maxlength="120" autocomplete="off">
         <ul id="baseList" class="suggest" hidden></ul>
       </div>
       <button class="round big" id="baseMe" aria-label="Use my location">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+        <svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/> <path d="M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"/> <path d="M12 2l0 2"/> <path d="M12 20l0 2"/> <path d="M20 12l2 0"/> <path d="M2 12l2 0"/></svg>
       </button>
     </div>
     <div id="stayChips" class="chips"></div>
@@ -322,13 +322,13 @@
     <header class="head">
       <div class="head-title static"><small>Split costs</small><b>Money</b></div>
       <button class="round" id="exportCsv" aria-label="Download expenses as a spreadsheet" title="Download as CSV">
-        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+        <svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/> <path d="M7 11l5 5l5 -5"/> <path d="M12 4l0 12"/></svg>
       </button>
     </header>
     <div class="money-side">
       <div class="money-sum" id="moneySum"></div>
-      <button id="addExpense" class="btn orange big"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 5v14M5 12h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>Add an expense</button>
-      <button id="scanExpense" class="btn ghost big scan-quick"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8.5 9h7M8.5 12h7M8.5 15h4"/></svg>Scan a bill</button>
+      <button id="addExpense" class="btn orange big"><svg class="ti btn-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5l0 14"/> <path d="M5 12l14 0"/></svg>Add an expense</button>
+      <button id="scanExpense" class="btn ghost big scan-quick"><svg class="ti btn-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/> <path d="M3 7v-2a2 2 0 0 1 2 -2h2"/> <path d="M3 17v2a2 2 0 0 0 2 2h2"/> <path d="M17 3h2a2 2 0 0 1 2 2v2"/> <path d="M17 21h2a2 2 0 0 0 2 -2v-2"/></svg>Scan a bill</button>
       <div id="settleBox"></div>
     </div>
     <div class="money-main">
@@ -422,20 +422,20 @@
 
   <nav class="tabs" aria-label="Trip sections">
     <div class="tabs-brand" aria-hidden="true"><img class="logo" src="logo.svg" alt="" width="32" height="32">Roamies</div>
-    <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 5l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
-    <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
-    <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Plan</button>
-    <button data-tab="photos"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M4 17l4.5-4 3.5 3 3-2.5 5 4"/></svg>Photos</button>
-    <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
-    <button data-tab="trip" class="desk-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3.2 2.5-5.3 5.5-5.3s5.5 2.1 5.5 5.3"/><path d="M15.5 6a3 3 0 0 1 0 5.6M17.5 14.4c1.8.6 3 2.4 3 5.1"/></svg>Trip</button>
+    <button data-tab="home" class="on"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l-2 0l9 -9l9 9l-2 0"/> <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7"/> <path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6"/></svg>Home</button>
+    <button data-tab="map"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l6 -3l6 3l6 -3v13l-6 3l-6 -3l-6 3v-13"/> <path d="M9 4v13"/> <path d="M15 7v13"/></svg>Map</button>
+    <button data-tab="plan"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"/> <path d="M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"/> <path d="M9 12l.01 0"/> <path d="M13 12l2 0"/> <path d="M9 16l.01 0"/> <path d="M13 16l2 0"/></svg>Plan</button>
+    <button data-tab="photos"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 8h.01"/> <path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12"/> <path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5"/> <path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"/></svg>Photos</button>
+    <button data-tab="money"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12"/> <path d="M20 12v4h-4a2 2 0 0 1 0 -4h4"/></svg>Money</button>
+    <button data-tab="trip" class="desk-only"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/> <path d="M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/> <path d="M16 3.13a4 4 0 0 1 0 7.75"/> <path d="M21 21v-2a4 4 0 0 0 -3 -3.85"/></svg>Trip</button>
   </nav>
 </main>
 
 <!-- ============ Detail page (a place or a day) ============ -->
 <div id="page" class="page" role="region" aria-label="Details" hidden>
   <div class="page-hero" id="pageHero"></div>
-  <button class="round float left" id="pageBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
-  <button class="round float right" id="pageHeart" aria-label="Vote yes" hidden><svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg></button>
+  <button class="round float left" id="pageBack" aria-label="Back"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l14 0"/> <path d="M5 12l6 6"/> <path d="M5 12l6 -6"/></svg></button>
+  <button class="round float right" id="pageHeart" aria-label="Vote yes" hidden><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12.572l-7.5 7.428l-7.5 -7.428a5 5 0 1 1 7.5 -6.566a5 5 0 1 1 7.5 6.572"/></svg></button>
   <div class="page-body" id="pageBody"></div>
 </div>
 
