@@ -1,4 +1,5 @@
 // Admin page: only works for emails in ADMIN_EMAILS (the server checks; everyone else gets "not found").
+import "./report.js";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDay = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -30,6 +31,38 @@ function bars(days, key, label) {
   return `<svg viewBox="0 0 ${W} ${H}" class="adm-chart" role="img" aria-label="${esc(label)} per day, last 30 days">${g}${b}${ticks}</svg>`;
 }
 const sum = (days, k) => days.reduce((n, d) => n + d[k], 0);
+// Visitors -> opened the app -> signed up -> made a trip -> invited friends -> made a plan (last 30 days)
+function funnelCard(f) {
+  if (!f) return "";
+  const steps = [
+    ["Visited the homepage", f.landing, "Unique visitors per day, added up"],
+    ["Opened the app", f.app, "Unique visitors per day, added up"],
+    ["Signed up", f.signed_up, "First Google sign-in"],
+    ["Made a trip", f.made_trip, "Of the people who signed up"],
+    ["Got a friend to join", f.invited, "Someone else signed in to their trip"],
+    ["Made a day plan", f.planned, "In a trip they made"],
+  ];
+  const top = Math.max(1, ...steps.map((x) => x[1] || 0));
+  const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "–");
+  return `<section class="adm-card adm-funnel"><h2>How far people get <span class="adm-n">last 30 days</span></h2>
+    <p class="hint">Each step, and how many of the step before made it. The biggest drop is where to improve first.</p>
+    <ol class="adm-fun">${steps.map(([label, n, sub], i) => {
+      const prev = i ? steps[i - 1][1] : null;
+      const drop = i && prev ? 1 - (n || 0) / prev : 0;
+      return `<li><div class="adm-fun-top"><b>${esc(label)}</b><span class="adm-fun-n">${n || 0}</span>${i ? `<span class="adm-fun-p${drop > 0.6 ? " bad" : ""}" title="of the step before">${pct(n || 0, prev)}</span>` : `<span class="adm-fun-p"></span>`}</div>
+        <div class="adm-fun-bar"><i style="width:${Math.max(2, (100 * (n || 0)) / top)}%"></i></div><small>${esc(sub)}</small></li>`;
+    }).join("")}</ol>
+    <p class="hint adm-fun-side">Also: <b>${f.joined || 0}</b> new ${f.joined === 1 ? "person" : "people"} joined a friend's trip, and <b>${f.came_back || 0}</b> came back on another day.</p></section>`;
+}
+function errorsCard(errs) {
+  const recent = errs.filter((e) => Date.now() - Date.parse(e.last_seen) < 7 * 86400000);
+  return `<section class="adm-card adm-errors" id="errors"><div class="adm-err-head"><h2>Errors <span class="adm-n${recent.length ? " warn" : ""}">${errs.length}</span></h2>${errs.length ? `<button class="btn ghost adm-err-clear" data-errclear>Clear all</button>` : ""}</div>
+    <p class="hint">${errs.length ? "Things that broke for people, grouped. Only the message and the file and line are kept, nothing about the person or their trip. New kinds send a notification to your phone (if notifications are on for this account)." : "Nothing has broken in the last 30 days. If something does, it shows here and your phone gets a notification (if notifications are on for this account)."}</p>
+    ${errs.length ? `<ul class="adm-err-list">${errs.map((e) => `<li><div class="adm-err-main"><span class="adm-err-kind ${e.kind}">${e.kind === "server" ? "Server" : "Browser"}</span><b>${esc(e.message)}</b>
+      <small>${[e.source, e.page && { app: "In the app", landing: "Homepage", view: "View-only page", gallery: "Gallery", admin: "Admin page", api: "" }[e.page], e.browser].filter(Boolean).map(esc).join(" · ")}</small>
+      <small>${e.count} time${e.count === 1 ? "" : "s"} · last ${esc(ago(e.last_seen))} · first ${esc(fmtWhen(e.first_seen))}</small></div>
+      <button class="btn ghost" data-errfix="${esc(e.sig)}">Fixed</button></li>`).join("")}</ul>` : ""}</section>`;
+}
 async function load() {
   let d;
   try {
@@ -49,6 +82,8 @@ async function load() {
       ${tile(t.active_7d, "Active this week", "signed in in the last 7 days")}
       ${tile(t.trips, "Trips", `${sum(days, "trips")} in the last 30 days`)}
     </div>
+    ${funnelCard(d.funnel)}
+    ${errorsCard(d.errors || [])}
     <section class="adm-card adm-test"><h2>Test trips <span class="adm-n">${d.tests.length}</span></h2>
       <p class="hint">A real trip, filled with made-up friends, places, votes, a day plan, money, packing, polls, notes and reminders. Only you have it, it never sends notifications, and it isn't counted on this page. Photos and documents start empty.</p>
       <div class="adm-test-go"><button class="btn orange" data-sample="now">Make one happening now</button><button class="btn ghost" data-sample="soon">Make an upcoming one</button></div>
@@ -86,6 +121,12 @@ $("adm").addEventListener("click", async (e) => {
     } catch { alertBox("Couldn't make it. Check your connection."); mk.disabled = false; mk.textContent = label; }
     return;
   }
+  const fix = e.target.closest("[data-errfix], [data-errclear]");
+  if (fix) {
+    fix.disabled = true;
+    await fetch("/api/admin/errors" + (fix.dataset.errfix ? "/" + encodeURIComponent(fix.dataset.errfix) : ""), { method: "DELETE" }).catch(() => null);
+    load(); return;
+  }
   const del = e.target.closest("[data-del]");
   if (del) {
     if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Tap again to delete"; setTimeout(() => { del.classList.remove("sure"); del.textContent = "Delete"; }, 4000); return; }
@@ -97,4 +138,4 @@ $("adm").addEventListener("click", async (e) => {
 });
 function alertBox(msg) { const t = $("admTip"); t.textContent = msg; t.hidden = false; t.style.left = "50%"; t.style.top = `${scrollY + 80}px`; setTimeout(() => (t.hidden = true), 3500); }
 $("admRefresh").onclick = load;
-load();
+load().then(() => { if (location.hash === "#errors") $("errors")?.scrollIntoView({ block: "start" }); });

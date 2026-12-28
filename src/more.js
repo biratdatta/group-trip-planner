@@ -92,13 +92,26 @@ export async function adminStats(db) {
       (SELECT COUNT(*) FROM media x WHERE x.trip_id = t.id AND x.status = 'done') AS photos, (SELECT COUNT(*) FROM expenses e WHERE e.trip_id = t.id) AS expenses,
       t.plan_json IS NOT NULL AS planned FROM trips t LEFT JOIN users u ON u.id = t.owner_id WHERE t.${XT} ORDER BY t.created_at DESC LIMIT 500`);
   const tests = await all("SELECT t.id, t.name, t.start_date, s.created_at FROM sample_trips s JOIN trips t ON t.id = s.trip_id ORDER BY s.created_at DESC");
+  // Funnel, last 30 days: who got how far. People who signed up in the window, and what they did next.
+  const f = await one(`SELECT
+      (SELECT COALESCE(SUM(visitors), 0) FROM hits WHERE day >= ? AND page = 'landing') AS landing,
+      (SELECT COALESCE(SUM(visitors), 0) FROM hits WHERE day >= ? AND page = 'app') AS app,
+      (SELECT COUNT(*) FROM users WHERE first_seen >= ?) AS signed_up,
+      (SELECT COUNT(DISTINCT u.id) FROM users u JOIN trips t ON t.owner_id = u.id AND t.${XT} WHERE u.first_seen >= ?) AS made_trip,
+      (SELECT COUNT(DISTINCT u.id) FROM users u JOIN trips t ON t.owner_id = u.id AND t.${XT} WHERE u.first_seen >= ?
+         AND EXISTS (SELECT 1 FROM members m WHERE m.trip_id = t.id AND m.user_id IS NOT NULL AND m.user_id != u.id)) AS invited,
+      (SELECT COUNT(DISTINCT u.id) FROM users u JOIN trips t ON t.owner_id = u.id AND t.${XT} WHERE u.first_seen >= ? AND t.plan_json IS NOT NULL) AS planned,
+      (SELECT COUNT(DISTINCT u.id) FROM users u JOIN members m ON m.user_id = u.id JOIN trips t ON t.id = m.trip_id AND t.${XT}
+         WHERE u.first_seen >= ? AND (t.owner_id IS NULL OR t.owner_id != u.id)) AS joined,
+      (SELECT COUNT(*) FROM users WHERE first_seen >= ? AND substr(last_seen, 1, 10) > substr(first_seen, 1, 10)) AS came_back`,
+    since, since, since + "T00:00:00Z", since + "T00:00:00Z", since + "T00:00:00Z", since + "T00:00:00Z", since + "T00:00:00Z", since + "T00:00:00Z");
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
     const v = visits.find((x) => x.day === d) || {};
     days.push({ day: d, visitors: v.visitors || 0, views: v.views || 0, landing: v.landing || 0, signups: signups.find((x) => x.day === d)?.n || 0, trips: tripsDaily.find((x) => x.day === d)?.n || 0 });
   }
-  return { totals, days, people, trips: trips.map((t) => ({ ...t, planned: !!t.planned })), tests };
+  return { totals, days, people, trips: trips.map((t) => ({ ...t, planned: !!t.planned })), tests, funnel: f };
 }
 
 // ---- weather for the morning note ---------------------------------------------------------

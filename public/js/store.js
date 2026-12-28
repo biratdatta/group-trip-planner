@@ -3,17 +3,44 @@
 //  - DemoStore keeps everything in this browser, for trying the app before it is live.
 import { SAMPLE_TRIP } from "./sample.js";
 
+const offlineError = () => Object.assign(new Error("You're offline. Try again when you have signal."), { offline: true });
 async function call(method, path, body) {
-  if (method !== "GET" && typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("You're offline. Try again when you have signal.");
-  const r = await fetch(`/api/${path}`, {
-    method,
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  if (method !== "GET" && typeof navigator !== "undefined" && navigator.onLine === false) throw offlineError();
+  let r;
+  try {
+    r = await fetch(`/api/${path}`, {
+      method,
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch { throw offlineError(); } // no signal, or the connection dropped
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== "me" && !path.startsWith("auth/")) window.dispatchEvent(new Event("gtp-signed-out"));
   if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; throw e; }
   return data;
+}
+
+// ---- Changes made without signal ------------------------------------------------------------
+// They're kept on this phone, shown right away, and sent in order once there's signal again.
+// New things made offline get a temporary id that's swapped for the real one when sent.
+const QKEY = "gtp-queue-v1";
+const QUEUEABLE = ["vote", "addPlace", "updatePlace", "deletePlace", "addExpense", "updateExpense", "deleteExpense", "addPacking", "updatePacking", "deletePacking",
+  "votePoll", "addComment", "deleteComment", "addNote", "updateNote", "deleteNote", "addReminder", "deleteReminder", "visit", "unvisit", "setRating",
+  "addFeedback", "deleteFeedback", "setAttendance", "savePlan", "setMyUpi"];
+export const QUEUE_LABEL = { vote: "vote", addPlace: "place added", updatePlace: "place changed", deletePlace: "place removed", addExpense: "expense", updateExpense: "expense change",
+  deleteExpense: "expense removed", addPacking: "packing item", updatePacking: "packing change", deletePacking: "packing item removed", votePoll: "poll vote", addComment: "note on a place",
+  deleteComment: "note removed", addNote: "trip note", updateNote: "trip note change", deleteNote: "trip note removed", addReminder: "reminder", deleteReminder: "reminder removed",
+  visit: "ticket", unvisit: "ticket removed", setRating: "rating", addFeedback: "reaction", deleteFeedback: "reaction removed", setAttendance: "who's coming", savePlan: "plan change", setMyUpi: "UPI ID" };
+const loadQ = () => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch { return []; } };
+const saveQ = (q) => { try { localStorage.setItem(QKEY, JSON.stringify(q)); } catch {} };
+export const pendingCount = (tripId) => loadQ().filter((x) => !tripId || x.tripId === tripId).length;
+function saveSnap(id, d) { try { localStorage.setItem("gtp-snap-" + id, JSON.stringify(d)); } catch { try { localStorage.removeItem("gtp-snap-" + id); } catch {} } }
+function loadSnap(id) { try { const raw = localStorage.getItem("gtp-snap-" + id); return raw ? JSON.parse(raw) : null; } catch { return null; } }
+const ID_LISTS = ["places", "expenses", "packing", "polls", "comments", "notes", "reminders", "feedback"];
+const allIds = (d) => new Set(ID_LISTS.flatMap((k) => (d[k] || []).map((x) => x.id)));
+function renameId(d, from, to) {
+  for (const k of ID_LISTS) for (const x of d[k] || []) if (x.id === from) x.id = to;
+  for (const v of d.votes || []) if (v.place_id === from) v.place_id = to;
 }
 
 export class RemoteStore {
@@ -23,7 +50,13 @@ export class RemoteStore {
   signIn(credential) { return call("POST", "auth/google", { credential }).then((d) => d.user); }
   signOut() { return call("POST", "auth/logout", {}); }
   createTrip(t) { return call("POST", "trips", t); }
-  getTrip(id) { return call("GET", `trips/${id}`); }
+  // The trip as the server last sent it, with any changes still waiting to be sent laid on top
+  async getTrip(id) {
+    let d;
+    try { d = await call("GET", `trips/${id}`); saveSnap(id, d); }
+    catch (e) { d = e.offline || e.status >= 500 ? loadSnap(id) : null; if (!d) throw e; d.fromSaved = true; }
+    return withPending(id, d);
+  }
   myTrips() { return call("GET", "trips").then((d) => d.trips); }
   deleteTrip(id) { return call("DELETE", `trips/${id}`); }
   removeMember(id, name) { return call("DELETE", `trips/${id}/members/${encodeURIComponent(name)}`); }
@@ -98,6 +131,72 @@ export class RemoteStore {
   setMyUpi(id, upi, name) { return call("PUT", `trips/${id}/me`, { upi, name }); }
   fx(from, to, date) { return call("GET", `fx?from=${from}&to=${to}&date=${date || ""}`); }
 }
+
+// Lays waiting changes on top of trip data, using the demo store's on-device logic.
+function replayer(data) {
+  const r = new DemoStore();
+  r._with = (id, fn) => Promise.resolve(fn(data) ?? { ok: true }); // no version bump: the server's version stays the one to compare
+  return r;
+}
+async function withPending(id, d) {
+  const q = loadQ().filter((x) => x.tripId === id);
+  if (!q.length) return d;
+  const out = structuredClone(d), rp = replayer(out);
+  for (const it of q) {
+    const before = it.localId ? allIds(out) : null;
+    try { await rp[it.m](id, ...it.args); } catch {}
+    // Something made offline keeps the same temporary id every time it's shown, so later changes can find it
+    if (it.localId) { const made = [...allIds(out)].find((x) => !before.has(x)); if (made && made !== it.localId) renameId(out, made, it.localId); }
+  }
+  out.pending = q.length;
+  return out;
+}
+const ORIG = {};
+for (const m of QUEUEABLE) {
+  ORIG[m] = RemoteStore.prototype[m];
+  RemoteStore.prototype[m] = async function (id, ...args) {
+    if (pendingCount(id) && navigator.onLine !== false) await this.flush().catch(() => {}); // older changes go first
+    if (!pendingCount(id)) {
+      try { return await ORIG[m].call(this, id, ...args); } catch (e) { if (!e.offline) throw e; }
+    }
+    // Offline: keep it, and work out the temporary id of anything new
+    const base = await withPending(id, loadSnap(id) || { trip: {}, places: [], votes: [], members: [] });
+    const before = allIds(base);
+    try { await replayer(base)[m](id, ...structuredClone(args)); } catch (e) { throw e; }
+    const localId = [...allIds(base)].find((x) => !before.has(x)) || null;
+    const q = loadQ();
+    q.push({ qid: Math.random().toString(36).slice(2), tripId: id, m, args: JSON.parse(JSON.stringify(args)), localId, at: new Date().toISOString() });
+    saveQ(q);
+    dispatchEvent(new CustomEvent("gtp-queue", { detail: { queued: true, left: pendingCount() } }));
+    return { ok: true, queued: true, ...(localId ? { id: localId } : {}) };
+  };
+}
+// Send waiting changes in order. Stops at the first one that can't go yet (still offline, server busy);
+// drops ones the server refuses (say, an organizers-only change) and reports them.
+RemoteStore.prototype.flush = function () {
+  if (this._flushing) return this._flushing;
+  this._flushing = (async () => {
+    let q = loadQ(); const failed = []; let sent = 0;
+    while (q.length) {
+      const it = q[0];
+      try {
+        const res = await ORIG[it.m].call(this, it.tripId, ...it.args);
+        if (it.localId && res?.id && res.id !== it.localId) {
+          const a = JSON.stringify(it.localId), b = JSON.stringify(res.id);
+          q = q.map((x, k) => (k === 0 ? x : JSON.parse(JSON.stringify(x).split(a).join(b))));
+        }
+        sent++;
+      } catch (e) {
+        if (e.offline || !e.status || e.status >= 500 || e.status === 429) break; // try again later
+        if (!(e.status === 404 && /^(delete|unvisit)/.test(it.m))) failed.push({ what: QUEUE_LABEL[it.m] || it.m, error: e.message });
+      }
+      q = q.slice(1); saveQ(q);
+    }
+    if (sent || failed.length) dispatchEvent(new CustomEvent("gtp-queue", { detail: { sent, failed, left: q.length } }));
+    return { sent, failed, left: q.length };
+  })().finally(() => { this._flushing = null; });
+  return this._flushing;
+};
 
 // ---- demo store (this browser only) ------------------------------------------------
 const KEY = "group-trip-demo-v1";

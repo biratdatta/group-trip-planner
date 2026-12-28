@@ -1,4 +1,5 @@
-import { pickStore } from "./store.js";
+import "./report.js";
+import { pickStore, pendingCount } from "./store.js";
 import { readExif, readVideoMeta, groupMedia } from "./media.js";
 import { drawOgCard } from "./ogcard.js";
 import { SAMPLE_CATALOG, SAMPLE_TRIP } from "./sample.js";
@@ -12,7 +13,26 @@ import { DURATION, THEMES, CUSTOM_KINDS, cleanPrefs, dayWindow, travelMinutes, r
 import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv, splitByWeights, splitByPercent, itemizedSplit, convertSplit, pairwiseDebts, spendingStats, upiLink, UPI_RE } from "./money.js";
 
 const APP = "Roamies";
-const L = window.L;
+// The map library (Leaflet) loads after the first screen is up, or right away when a map is opened.
+let L = window.L || null, leafletP = null;
+function loadLeaflet() {
+  if (L) return Promise.resolve(L);
+  return (leafletP ||= new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "/vendor/leaflet.css";
+    const ours = document.querySelector('link[href$="style.css"]');
+    ours ? ours.before(css) : document.head.append(css); // our styles keep the last word
+    const s = document.createElement("script"); s.src = "/vendor/leaflet.js";
+    s.onload = () => { L = window.L; res(L); onLeaflet(); };
+    s.onerror = () => { leafletP = null; rej(new Error("The map didn't load. Check your connection.")); };
+    document.head.append(s);
+  }));
+}
+function onLeaflet() {
+  if (!S.tripId || !S.data) return;
+  if (S.tab === "map") { ensureBigMap(); setTimeout(() => { bigMap?.invalidateSize(); drawBigMap(true); }, 30); }
+  if (S.page?.type === "place") renderPlacePage(S.page.id, false);
+  if (S.page?.type === "day") renderDayPage(S.page.day, false);
+}
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY_COLORS = ["#e8772e", "#2f6fe4", "#8e44ad", "#2f9e5b", "#d4a017", "#e84393", "#00939c", "#6d4c41", "#5c6bc0", "#c0392b"];
@@ -95,9 +115,15 @@ function placeDesc(p) {
 }
 
 // ---- dialogs ----------------------------------------------------------------------------
+let dlgOpener = null;
 function dialog(html, wire) {
+  if ($("dialog").hidden) dlgOpener = document.activeElement;
   $("dialogBody").innerHTML = html;
+  const head = $("dialogBody").querySelector("h1, h2, h3");
+  if (head) { head.id ||= "dlgTitle"; $("dialogBody").setAttribute("aria-labelledby", head.id); $("dialogBody").removeAttribute("aria-label"); }
+  else { $("dialogBody").removeAttribute("aria-labelledby"); $("dialogBody").setAttribute("aria-label", "Dialog"); }
   $("dialog").hidden = false;
+  setTimeout(() => { if (!$("dialogBody").contains(document.activeElement)) { $("dialogBody").setAttribute("tabindex", "-1"); $("dialogBody").focus({ preventScroll: true }); } }, 0);
   const close = () => ($("dialog").hidden = true);
   $("dialog").onclick = (e) => { if (e.target === $("dialog")) close(); };
   wire?.(close);
@@ -129,7 +155,7 @@ const dots = (id, attrs = "") => `<button class="round sm xmenu" ${attrs} aria-l
 S.planPart = "days";
 function setPlanPart(part) {
   S.planPart = part;
-  $("planSwitch").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.part === part));
+  $("planSwitch").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.part === part); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(b.dataset.part === part)); });
   $("planSwitch").querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   $("planDays").hidden = part !== "days";
   $("planPacking").hidden = part !== "packing";
@@ -144,7 +170,7 @@ function setPlanPart(part) {
 function renderPlanParts() {
   const pk = S.data.packing || [], rm = (S.data.reminders || []).filter((r) => !r.sent);
   const unclaimed = pk.filter((x) => !x.claimed_by).length;
-  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="notes">Notes${(S.data.notes || []).length ? `<i class="pill-n">${S.data.notes.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button><button data-part="docs">Docs${(S.data.docs || []).length ? `<i class="pill-n">${S.data.docs.length}</i>` : ""}</button>`;
+  $("planSwitch").innerHTML = `<button role="tab" aria-selected="false" data-part="days">Days</button><button role="tab" aria-selected="false" data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button role="tab" aria-selected="false" data-part="notes">Notes${(S.data.notes || []).length ? `<i class="pill-n">${S.data.notes.length}</i>` : ""}</button><button role="tab" aria-selected="false" data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button><button role="tab" aria-selected="false" data-part="docs">Docs${(S.data.docs || []).length ? `<i class="pill-n">${S.data.docs.length}</i>` : ""}</button>`;
   setPlanPart(S.planPart);
 }
 
@@ -1048,8 +1074,8 @@ function renderLiveBtn() {
   const b = $("liveBtn"); if (!b) return;
   const on = liveSharing();
   b.classList.toggle("on", !!on);
-  b.setAttribute("aria-label", on ? "You're sharing your location" : "Share my location");
-  b.innerHTML = `${XI.live}<span>${on ? "Sharing" : "Share location"}</span>`;
+  b.title = on ? "You're sharing your location" : "Share my location";
+  b.innerHTML = `${XI.live}<span>${on ? "Sharing location" : "Share location"}</span>`;
 }
 function liveDialog() {
   if (liveSharing()) {
@@ -1073,7 +1099,7 @@ async function liveRefresh() {
   for (const l of LIVE.list) {
     const me = l.member === S.me;
     const html = `<div class="live-pin${me ? " me" : ""}">${avatar(l.member, "sm")}<span class="live-tag">${esc(me ? "You" : l.member)} · ${esc(ago(l.updated_at))}</span></div>`;
-    L.marker([l.lat, l.lon], { icon: L.divIcon({ className: "", html, iconSize: [36, 36], iconAnchor: [18, 18] }), zIndexOffset: 1000 }).addTo(LIVE.layer);
+    L.marker([l.lat, l.lon], { icon: L.divIcon({ className: "", html, iconSize: [36, 36], iconAnchor: [18, 18] }), title: `${me ? "You" : l.member}, shared location`, keyboard: false, zIndexOffset: 1000 }).addTo(LIVE.layer);
     if (l.acc && l.acc < 1500) L.circle([l.lat, l.lon], { radius: l.acc, color: "#2f6fe4", weight: 1, opacity: .4, fillOpacity: .06, interactive: false }).addTo(LIVE.layer);
   }
   const n = LIVE.list.filter((l) => l.member !== S.me).length;
@@ -1223,13 +1249,36 @@ function renderAdminCard() {
 // ---- Offline ----
 function renderOffline() {
   const off = !navigator.onLine;
+  const n = S.store && !S.store.demo ? pendingCount() : 0;
   const bar = $("offlineBar"); if (!bar) return;
-  bar.hidden = !off;
+  bar.hidden = !off && !n;
+  bar.classList.toggle("sending", !off && n > 0);
+  bar.textContent = off
+    ? `You're offline. ${n ? `${n} change${n === 1 ? "" : "s"} saved on this phone, sent when you have signal.` : "You can keep going: changes are saved on this phone and sent when you have signal."}`
+    : `Sending ${n} change${n === 1 ? "" : "s"} you made offline…`;
   document.body.classList.toggle("is-offline", off);
 }
+async function sendWaiting() {
+  if (!S.store?.flush || !navigator.onLine || !pendingCount()) return;
+  renderOffline();
+  await S.store.flush().catch(() => {});
+  renderOffline();
+}
 function wireOffline() {
-  addEventListener("online", () => { renderOffline(); toast("Back online"); if (S.tripId) reload().catch(() => {}); });
+  addEventListener("online", () => { renderOffline(); if (pendingCount()) sendWaiting(); else { toast("Back online"); if (S.tripId) reload().catch(() => {}); } });
   addEventListener("offline", () => { renderOffline(); });
+  // What happened to changes made offline
+  addEventListener("gtp-queue", (e) => {
+    const d = e.detail || {};
+    renderOffline();
+    if (d.queued) return;
+    if (d.failed?.length) dialog(`<h2 class="h2">${d.failed.length === 1 ? "One change couldn't be saved" : `${d.failed.length} changes couldn't be saved`}</h2><p class="dlg-text">${d.failed.length === 1 ? "It was made offline, and the trip didn't accept it" : "They were made offline, and the trip didn't accept them"} once you were back online. Everything else is saved.</p>
+      <ul class="q-failed">${d.failed.map((f) => `<li><b>${esc(f.what[0].toUpperCase() + f.what.slice(1))}</b><small>${esc(f.error)}</small></li>`).join("")}</ul><button class="btn orange big" id="qOk">OK</button>`, (close) => { $("qOk").onclick = close; });
+    else if (d.sent) toast(d.left ? `Saved ${d.sent} change${d.sent === 1 ? "" : "s"}. ${d.left} still waiting.` : `All ${d.sent} change${d.sent === 1 ? "" : "s"} you made offline ${d.sent === 1 ? "is" : "are"} saved`);
+    if (S.tripId) reload().catch(() => {});
+  });
+  // Try again every 20 seconds while something is waiting (the server may have been busy)
+  setInterval(() => { if (pendingCount() && navigator.onLine && !document.hidden) sendWaiting(); }, 20000);
   renderOffline();
   if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
@@ -1288,7 +1337,7 @@ function renderPhotos() {
   $("phDrive").innerHTML = phDriveCard();
   const items = PH.data?.items || [];
   $("phGalleryHead").hidden = !items.length;
-  $("phBy").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.by === PH.by));
+  $("phBy").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.by === PH.by); b.setAttribute("aria-selected", String(b.dataset.by === PH.by)); });
   const t = S.data.trip;
   const groups = groupMedia(items, PH.by, { places: S.data.places, startDate: t.startDate, days: t.days });
   $("phGallery").innerHTML = items.length
@@ -1854,10 +1903,16 @@ async function openTrip(id) {
   remember(S.data.trip);
   if (authOn()) {
     // Signed in with Google: the server picks your name from your account.
-    const r = await S.store.join(id);
-    S.me = r.name;
-    S.data = await S.store.getTrip(id);
-    S.version = S.data.trip.version;
+    try {
+      const r = await S.store.join(id);
+      S.me = r.name; setMe(id, r.name);
+      S.data = await S.store.getTrip(id);
+      S.version = S.data.trip.version;
+    } catch (e) {
+      if (!e.offline) throw e;
+      // No signal: carry on with the name from last time (the trip is already in this phone's memory)
+      S.me = getMe(id) || S.user?.name || "";
+    }
   } else S.me = getMe(id);
   if (!authOn() && (!S.me || !S.data.members.some((m) => m.name === S.me))) {
     const name = S.me && !S.data.members.length ? S.me : await askName(S.data.members);
@@ -1879,6 +1934,8 @@ async function openTrip(id) {
   if (LIVE.watch != null) { navigator.geolocation.clearWatch(LIVE.watch); LIVE.watch = null; LIVE.until = null; }
   liveResume();
   if (!S.pushChecked) { S.pushChecked = true; pushRefresh(); }
+  // Fetch the map library once the trip is on screen and the phone is idle
+  (window.requestIdleCallback || ((f) => setTimeout(f, 1200)))(() => loadLeaflet().catch(() => {}), { timeout: 2500 });
   // A test trip just made on the admin page: build its day plan once, like tapping "Make the plan"
   let auto = null; try { auto = sessionStorage.getItem("gtp-autoplan"); } catch {}
   if (auto === id) {
@@ -2062,6 +2119,24 @@ async function addPlace(r) {
   return res.id;
 }
 
+// ---- Keyboard: Esc closes the top layer, Tab stays inside an open dialog, focus returns afterwards ----
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!$("dialog").hidden) { e.preventDefault(); $("dialog").hidden = true; }
+    else if (!$("page").hidden && S.page) { e.preventDefault(); closePage(); }
+    return;
+  }
+  if (e.key !== "Tab" || $("dialog").hidden) return;
+  const f = [...$("dialogBody").querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === $("dialogBody"))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+new MutationObserver(() => {
+  if ($("dialog").hidden && dlgOpener && document.contains(dlgOpener)) { const o = dlgOpener; dlgOpener = null; try { o.focus({ preventScroll: true }); } catch {} }
+}).observe($("dialog"), { attributes: true, attributeFilter: ["hidden"] });
+
 // ---- Phone Back button --------------------------------------------------------------------------
 // Each open layer (a tab other than Home, a full-screen page, a dialog or sheet) gets its own history
 // entry, so Back closes the top one instead of leaving the app. Layers closed from inside the app
@@ -2102,6 +2177,7 @@ if (history.state?.gtpLayer) history.replaceState(null, ""); // reloaded with a 
 // ---- detail page: a place ------------------------------------------------------------------------
 function openPage(state) {
   S.page = state;
+  loadLeaflet().catch(() => {});
   $("page").classList.remove("closing");
   $("page").hidden = false;
   $("page").scrollTop = 0;
@@ -2204,7 +2280,7 @@ function renderPlacePage(id, refresh) {
     const m = makeMiniMap(slot);
     if (m) {
       m.setView([p.lat, p.lon], 14);
-      L.marker([p.lat, p.lon], { icon: pinIcon(t.status, "") }).addTo(m);
+      L.marker([p.lat, p.lon], { icon: pinIcon(t.status, ""), title: p.name, keyboard: false }).addTo(m);
       if (drive?.geometry) L.polyline(drive.geometry, { color: "#e8772e", weight: 4, dashArray: drive.estimated ? "6 6" : null }).addTo(m);
       setTimeout(() => m.invalidateSize(), 50);
     }
@@ -2248,7 +2324,7 @@ function renderPlacePage(id, refresh) {
       S.page.route = r;
       if (miniMap) {
         L.polyline(r.geometry, { color: "#e8772e", weight: 4, dashArray: r.estimated ? "6 6" : null }).addTo(miniMap);
-        L.marker([base.lat, base.lon], { icon: pinIcon("base", "H") }).addTo(miniMap);
+        L.marker([base.lat, base.lon], { icon: pinIcon("base", "H"), title: base.name || "Your stay", keyboard: false }).addTo(miniMap);
         miniMap.fitBounds(r.geometry, { padding: [18, 18], maxZoom: 14 });
       }
       again();
@@ -2763,7 +2839,7 @@ function renderDayPage(di, refresh) {
     if (m) {
       const pts = [];
       if (d.geometry?.length > 1) L.polyline(d.geometry, { color, weight: 5, dashArray: d.estimated ? "8 8" : null }).addTo(m);
-      stops.forEach((p, i) => { L.marker([p.lat, p.lon], { icon: pinIcon("in", String(i + 1), color) }).on("click", () => openPlace(p.id)).addTo(m); pts.push([p.lat, p.lon]); });
+      stops.forEach((p, i) => { L.marker([p.lat, p.lon], { icon: pinIcon("in", String(i + 1), color), title: `${i + 1}. ${p.name}` }).on("click", () => openPlace(p.id)).addTo(m); pts.push([p.lat, p.lon]); });
       for (const st of [endsFor(di).start, endsFor(di).end].filter((x, k, arr) => x && (k === 0 || arr[0]?.lat !== x.lat || arr[0]?.lon !== x.lon))) {
         L.marker([st.lat, st.lon], { icon: pinIcon("base", "H"), title: st.name }).bindTooltip(esc(st.name)).addTo(m); pts.push([st.lat, st.lon]);
       }
@@ -3653,7 +3729,7 @@ function wireHome() {
 function setTab(tab, first) {
   S.tab = tab;
   syncBack();
-  document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
+  document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (tab === "group" || tab === "settings") return setTripTab(tab === "group" ? "tripPeople" : "tripSettings", first);
   for (const t of ["home", "map", "plan", "money", "photos", "trip"]) $(`tab-${t}`).hidden = t !== tab;
   if (tab === "photos") loadPhotos();
@@ -3662,6 +3738,7 @@ function setTab(tab, first) {
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
   clearTimeout(setTab.t); setTab.t = setTimeout(() => el.classList.remove("enter"), 900);
   if (tab === "map") {
+    loadLeaflet().catch(() => toast("The map didn't load. Check your connection."));
     ensureBigMap();
     setTimeout(() => { bigMap?.invalidateSize(); drawBigMap(true); }, 30);
   }
@@ -3928,6 +4005,7 @@ function route() {
 }
 async function start() {
   S.store = await pickStore();
+  setTimeout(sendWaiting, 1500); // changes left from last time
   if (S.store.demo) {
     const b = $("banner");
     b.hidden = false;

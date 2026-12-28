@@ -6,6 +6,8 @@ import { DOCS_SCHEMA, readDocs, handleDocs, docsDeleteTrip } from "./docs.js";
 import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { SAMPLE_SCHEMA, makeSample } from "./sample.js";
+import { serveGallery, robots, sitemap } from "./seo.js";
+import { ERRORS_SCHEMA, logError, cleanReport, serverWhere, errorList, pruneErrors } from "./errors.js";
 import { DISCOVER_SCHEMA, discoverDeleteTrip, tripIdeas, galleryList, setGallery } from "./discover.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
@@ -140,7 +142,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA, ...DISCOVER_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA, ...DISCOVER_SCHEMA, ...ERRORS_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -536,6 +538,15 @@ async function handleApi(request, env) {
     if (origin && origin !== url.origin) return bad("Not allowed", 403);
   }
 
+  // POST /api/errors -> the app reports something that broke (no sign-in needed; capped per visitor)
+  if (parts[0] === "errors" && method === "POST") {
+    const raw = await request.text();
+    if (raw.length > 8000) return bad("Too large", 413);
+    let b = {}; try { b = JSON.parse(raw); } catch {}
+    if (typeof b.message === "string" && b.message.trim() && await allowed(env.WRITE_LIMITER, "err:" + (request.headers.get("cf-connecting-ip") || "local"))) await logError(env, cleanReport(b, request.headers.get("user-agent") || ""));
+    return json({ ok: true });
+  }
+
   // ---- sign-in -----------------------------------------------------------
   if (parts[0] === "auth" && parts[1] === "google" && method === "POST") {
     if (!authOn) return bad("Google sign-in is not set up", 404);
@@ -586,9 +597,16 @@ async function handleApi(request, env) {
     return json(made, 201);
   }
   // GET /api/admin -> numbers for the app's owner (emails in ADMIN_EMAILS)
-  if (parts[0] === "admin" && method === "GET") {
+  if (parts[0] === "admin" && !parts[1] && method === "GET") {
     if (!isAdmin(env, user)) return bad("Not found", 404);
-    return json(await adminStats(db));
+    return json({ ...(await adminStats(db)), errors: await errorList(db) });
+  }
+  // DELETE /api/admin/errors[/:sig] -> mark one error (or all) as fixed
+  if (parts[0] === "admin" && parts[1] === "errors" && method === "DELETE") {
+    if (!isAdmin(env, user)) return bad("Not found", 404);
+    if (parts[2]) await db.prepare("DELETE FROM error_log WHERE sig = ?").bind(String(parts[2]).slice(0, 40)).run();
+    else await db.prepare("DELETE FROM error_log").run();
+    return json({ ok: true });
   }
   if (method !== "GET" && !(await allowed(env.WRITE_LIMITER, user?.id || request.headers.get("cf-connecting-ip") || "local")))
     return bad("You're making changes very fast. Wait a minute and try again.", 429);
@@ -1265,15 +1283,21 @@ async function handleApi(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
         return await handleApi(request, env);
       } catch (err) {
         console.error(err);
+        ctx?.waitUntil(logError(env, { kind: "server", message: err?.message || String(err), source: serverWhere(request.method, url.pathname), page: "api" }).catch(() => {}));
         return bad("Something went wrong on the server", 500);
       }
+    }
+    if (url.pathname === "/robots.txt") return robots(url);
+    if (url.pathname === "/sitemap.xml") { await ensureSchema(env.DB).catch(() => {}); return sitemap(env, url); }
+    if (url.pathname === "/gallery" || url.pathname === "/gallery/") {
+      try { await ensureSchema(env.DB); return await serveGallery(env, request, url); } catch (err) { console.error(err); return env.ASSETS.fetch(request); }
     }
     // /t/<trip> (invite link, opens the app) and /v/<link> (view-only page), with the trip's link preview
     if (/^\/(t|v)\/[a-z0-9]+\/?$/.test(url.pathname)) {
@@ -1285,5 +1309,6 @@ export default {
   // Every 5 minutes (see "triggers" in wrangler.jsonc): send due reminders and the morning note
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runScheduled(env).catch((e) => console.error("scheduled", e)));
+    ctx.waitUntil(pruneErrors(env.DB));
   },
 };

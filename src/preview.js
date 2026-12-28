@@ -4,6 +4,7 @@
 export const PREVIEW_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS og_images (trip_id TEXT PRIMARY KEY, hash TEXT NOT NULL, data BLOB NOT NULL, updated_at TEXT NOT NULL)`,
 ];
+import { listedView } from "./seo.js";
 const DEFAULT = {
   title: "Roamies · Plan a trip together",
   description: "Add places, vote with friends, and get a plan for each day. Free.",
@@ -43,8 +44,11 @@ export async function servePage(env, request, url, { ensureSchema, allowed }) {
     }
     if (kind === "v" && /^[a-z0-9]{16}$/.test(key || "")) { await ensureSchema(env.DB); t = await tripInfo(env.DB, "t.share_token", key); }
   } catch { t = null; }
-  const text = previewText(t, kind === "v" ? "view" : "invite");
+  let text = previewText(t, kind === "v" ? "view" : "invite");
   const origin = /^(localhost|127\.0\.0\.1)$/.test(url.hostname) ? url.origin : `https://${url.host}`;
+  // Listed in the gallery: a page search engines may show, with the plan written in
+  const seo = kind === "v" && t ? await listedView(env.DB, key, origin).catch(() => null) : null;
+  if (seo) text = { title: seo.title, description: seo.description };
   // Never put the invite id in a view-only page's tags: the picture is fetched by the view link instead.
   const image = t?.og ? `${origin}/api/og/${kind === "v" ? `v/${key}` : key}.jpg?h=${t.og}` : `${origin}/og.png`;
   const page = `${origin}${url.pathname}`;
@@ -59,8 +63,12 @@ export async function servePage(env, request, url, { ensureSchema, allowed }) {
     .on('meta[name="twitter:title"]', set("", text.title))
     .on('meta[name="twitter:description"]', set("", text.description))
     .on('meta[name="twitter:image"]', set("", image))
+    .on('meta[name="robots"]', set("", seo ? "index, follow" : "noindex"))
+    .on("head", { element(e) { if (seo) e.append(`<link rel="canonical" href="${seo.url}"><script type="application/ld+json">${JSON.stringify(seo.ld).replace(/</g, "\\u003c")}</script>`, { html: true }); } })
+    .on("#vwBody", { element(e) { if (seo) e.setInnerContent(seo.body, { html: true }); } })
     .transform(asset);
   const h = new Headers(res.headers); h.set("cache-control", "no-store"); h.delete("content-length");
+  if (!seo) h.set("x-robots-tag", "noindex"); // invite links and unlisted view-only pages stay out of search
   return new Response(res.body, { status: 200, headers: h });
 }
 

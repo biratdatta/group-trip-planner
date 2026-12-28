@@ -1,6 +1,6 @@
 // Roamies service worker: keeps the app and your last-loaded trip working without signal,
 // remembers map tiles you've looked at, and shows reminders as phone notifications.
-const SHELL = "roamies-shell-v4", API = "roamies-api", TILES = "roamies-tiles";
+const SHELL = "roamies-shell-v5", API = "roamies-api", TILES = "roamies-tiles";
 const SHELL_FILES = ["/", "/style.css", "/manifest.webmanifest", "/logo.svg", "/icon-192.png",
   "/js/app.js", "/js/theme.js", "/js/ogcard.js", "/js/store.js", "/js/art.js", "/js/itinerary.js", "/js/media.js", "/js/money.js", "/js/planner.js", "/js/providers.js", "/js/sample.js",
   "/vendor/leaflet.js", "/vendor/leaflet.css"];
@@ -15,16 +15,24 @@ self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("roamies-shell-") && k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-async function networkFirst(req, cacheName, key = req) {
-  try {
-    const res = await fetch(req);
-    if (res.ok) { const c = await caches.open(cacheName); c.put(key, res.clone()); }
-    return res;
-  } catch (err) {
-    const hit = await caches.match(key, { ignoreSearch: cacheName === SHELL });
-    if (hit) return hit;
-    throw err;
-  }
+// Fresh from the network when it answers quickly; on a weak signal, the saved copy after a few seconds
+// (the fresh one still lands in the cache for next time).
+async function networkFirst(req, cacheName, key = req, wait = 3500) {
+  const net = fetch(req).then(async (res) => { if (res.ok) { const c = await caches.open(cacheName); await c.put(key, res.clone()); } return res; });
+  const saved = () => caches.match(key, { ignoreSearch: cacheName === SHELL });
+  let timer;
+  const slow = wait === Infinity ? new Promise(() => {}) : new Promise((res) => { timer = setTimeout(async () => { const hit = await saved(); if (hit) res(hit); }, wait); });
+  try { return await Promise.race([net, slow]); }
+  catch (err) { const hit = await saved(); if (hit) return hit; throw err; }
+  finally { clearTimeout(timer); }
+}
+// Files that never change in place (the map library, icons): from the cache, no network wait
+async function cacheFirst(req) {
+  const hit = await caches.match(req, { ignoreSearch: true });
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) (await caches.open(SHELL)).put(req, res.clone());
+  return res;
 }
 async function tile(req) {
   const c = await caches.open(TILES);
@@ -47,7 +55,7 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) {
     if (req.mode === "navigate" || !API_OK.test(url.pathname)) return; // Drive sign-in, photos, everything else: straight to the server
-    e.respondWith(networkFirst(req, API, url.pathname));
+    e.respondWith(networkFirst(req, API, url.pathname, Infinity)); // trip data: always wait for the real answer while online
     return;
   }
   if (req.mode === "navigate") {
@@ -57,6 +65,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (url.pathname === "/howto.mp4" || url.pathname.startsWith("/vendor/ocr/")) return; // big files: the browser keeps them itself
+  if (/^\/vendor\/leaflet\.|^\/(icon-|apple-touch-icon|logo\.svg)/.test(url.pathname)) { e.respondWith(cacheFirst(req)); return; }
   e.respondWith(networkFirst(req, SHELL));
 });
 

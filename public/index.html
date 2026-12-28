@@ -30,13 +30,15 @@
 <meta name="theme-color" content="#ffffff">
 <script src="js/theme.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
+<!-- Fetch every part of the app at once instead of one after another -->
+<link rel="modulepreload" href="/js/app.js"><link rel="modulepreload" href="/js/report.js"><link rel="modulepreload" href="/js/store.js"><link rel="modulepreload" href="/js/art.js"><link rel="modulepreload" href="/js/itinerary.js"><link rel="modulepreload" href="/js/providers.js"><link rel="modulepreload" href="/js/money.js"><link rel="modulepreload" href="/js/planner.js"><link rel="modulepreload" href="/js/media.js"><link rel="modulepreload" href="/js/ogcard.js"><link rel="modulepreload" href="/js/sample.js">
 </head>
 <body>
 <div class="app">
-<div id="banner" class="banner" hidden></div>
+<aside id="banner" class="banner" aria-label="Notice" hidden></aside>
 
 <!-- ============ Sign in (only when Google sign-in is turned on) ============ -->
 <main id="signin" class="screen signin landing" hidden>
@@ -215,14 +217,14 @@
 </main>
 
 <!-- ============ Trip ============ -->
-<div id="tripView" class="trip" hidden>
+<main id="tripView" class="trip" hidden>
 
   <!-- Home tab -->
   <section id="tab-home" class="screen tab">
     <header class="head">
-      <button class="head-title" id="tripSwitch" aria-label="All trips">
+      <button class="head-title" id="tripSwitch" title="All trips">
         <small>Trip</small>
-        <span><b id="tName"></b><svg viewBox="0 0 12 8" width="12" height="8"><path d="M0 0h12L6 8z" fill="currentColor"/></svg></span>
+        <span><b id="tName"></b><svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M0 0h12L6 8z" fill="currentColor"/></svg></span><span class="sr-only">, switch trip</span>
       </button>
       <button class="round" id="shareBtn" aria-label="Invite friends">
         <svg viewBox="0 0 24 24"><path d="M15 8a3 3 0 1 0-2.8-4M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12 6a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg>
@@ -230,7 +232,7 @@
       <button class="avatar" id="meAvatar" aria-label="Your settings"></button>
     </header>
     <p class="meta" id="tMeta"></p>
-    <div class="crew-row"><button class="crew" id="crewBtn" aria-label="People in this trip"></button><button class="poll-pill" id="pollQuick" aria-label="Ask the group a question"></button></div>
+    <div class="crew-row"><button class="crew" id="crewBtn" title="People in this trip"></button><button class="poll-pill" id="pollQuick" title="Ask the group a question"></button></div>
     <div id="wxStrip"></div>
     <div id="wxAlert"></div>
     <div id="homeToday" class="today-box"></div>
@@ -259,7 +261,7 @@
     <div class="carousel" id="topPicks"></div>
 
     <div class="sec-head" id="allHead"><h2 class="h1">All places</h2><button class="link" id="ideasBtn">Ideas <span>›</span></button></div>
-    <div class="pf-row home-pf"><button class="sort-btn" id="sortBtn" aria-label="Sort places">Most liked <span>▾</span></button><button class="sort-btn pf-btn" id="homeFilter" aria-label="Filter places">Filter <span>▾</span></button></div>
+    <div class="pf-row home-pf"><button class="sort-btn" id="sortBtn" title="Sort places">Most liked <span>▾</span></button><button class="sort-btn pf-btn" id="homeFilter" aria-label="Filter places">Filter <span>▾</span></button></div>
     <p class="hint" id="filterNote" hidden></p>
     <div class="grid" id="allGrid"></div>
   </section>
@@ -268,7 +270,7 @@
   <section id="tab-map" class="tab map-tab" hidden>
     <div id="bigMap" class="big-map"></div>
     <div class="map-bar" id="mapBar" role="tablist" aria-label="What to show on the map"></div>
-    <div class="live-ctl"><button class="live-btn" id="liveBtn" aria-label="Share my location"></button><button class="live-count" id="liveCount" hidden></button></div>
+    <div class="live-ctl"><button class="live-btn" id="liveBtn" title="Share my location"></button><button class="live-count" id="liveCount" hidden></button></div>
     <aside class="map-panel" id="mapPanel" aria-live="polite"></aside>
     <div class="map-legend"><span><i class="lg in"></i>In</span><span><i class="lg undecided"></i>Undecided</span><span><i class="lg out"></i>Out</span><span><i class="lg base"></i>Stay</span></div>
   </section>
@@ -276,7 +278,7 @@
   <!-- Plan tab -->
   <section id="tab-plan" class="screen tab" hidden>
     <header class="head"><div class="head-title static"><small>Your days</small><b>Plan</b></div></header>
-    <div class="seg wide plan-switch" id="planSwitch" role="tablist"></div>
+    <div class="seg wide plan-switch" id="planSwitch" role="tablist" aria-label="Plan sections"></div>
     <div id="planDays">
     <div id="todayBox" class="today-box"></div>
     <div class="stay-card">
@@ -342,7 +344,7 @@
     <div id="phDrive"></div>
     <div id="phQueue" class="ph-queue" hidden></div>
     <div id="phGalleryHead" class="sec-head" hidden><h2 class="h1">Gallery</h2>
-      <div class="seg" id="phBy" role="tablist"><button data-by="day" class="on">By day</button><button data-by="place">By place</button><button data-by="person">By person</button></div>
+      <div class="seg" id="phBy" role="tablist" aria-label="Group photos"><button role="tab" aria-selected="true" data-by="day" class="on">By day</button><button role="tab" aria-selected="false" data-by="place">By place</button><button role="tab" aria-selected="false" data-by="person">By person</button></div>
     </div>
     <div id="phGallery"></div>
     <input id="phFiles" type="file" accept="image/*,video/*" multiple hidden>
@@ -357,7 +359,7 @@
     <div class="card-soft">
       <h2 class="h2">Invite friends</h2>
       <p class="hint">Send this link. Anyone with it can add places and vote.</p>
-      <div class="copy-row"><input id="shareLink" class="pill-input plain" readonly><button id="copyLink" class="btn orange">Copy</button></div>
+      <div class="copy-row"><input id="shareLink" class="pill-input plain" readonly aria-label="Invite link"><button id="copyLink" class="btn orange">Copy</button></div>
     </div>
     <h3 class="trip-sub">Who's in</h3>
     <ul id="memberList" class="members"></ul>
@@ -418,7 +420,7 @@
     </div>
   </section>
 
-  <nav class="tabs" role="tablist">
+  <nav class="tabs" aria-label="Trip sections">
     <div class="tabs-brand" aria-hidden="true"><img class="logo" src="logo.svg" alt="" width="32" height="32">Roamies</div>
     <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 5l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
     <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
@@ -427,10 +429,10 @@
     <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
     <button data-tab="trip" class="desk-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3.2 2.5-5.3 5.5-5.3s5.5 2.1 5.5 5.3"/><path d="M15.5 6a3 3 0 0 1 0 5.6M17.5 14.4c1.8.6 3 2.4 3 5.1"/></svg>Trip</button>
   </nav>
-</div>
+</main>
 
 <!-- ============ Detail page (a place or a day) ============ -->
-<div id="page" class="page" hidden>
+<div id="page" class="page" role="region" aria-label="Details" hidden>
   <div class="page-hero" id="pageHero"></div>
   <button class="round float left" id="pageBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
   <button class="round float right" id="pageHeart" aria-label="Vote yes" hidden><svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg></button>
@@ -438,12 +440,11 @@
 </div>
 
 <div id="dialog" class="dialog" hidden><div class="dialog-card" id="dialogBody" role="dialog" aria-modal="true"></div></div>
-<div id="offlineBar" class="offline-bar" role="status" hidden>You're offline. Showing the trip as it was last loaded. Changes are paused until you have signal.</div>
-<div id="toast" class="toast" hidden></div>
+<div id="offlineBar" class="offline-bar" role="status" hidden></div>
+<aside aria-label="Messages"><div id="toast" class="toast" role="status" aria-live="polite" hidden></div></aside>
 </div>
 
 <div id="printView" class="print-view" aria-hidden="true"></div>
-<script src="vendor/leaflet.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

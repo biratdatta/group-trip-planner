@@ -1,4 +1,5 @@
 // The view-only trip page: /v/<link>. Shows the plan and map; no names, money or votes per person.
+import "./report.js";
 import { placeArt } from "./art.js";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
