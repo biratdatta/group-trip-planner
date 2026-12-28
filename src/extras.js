@@ -287,6 +287,13 @@ export async function handleTripExtras(c) {
 async function subsForTrip(db, tripId) {
   return (await db.prepare("SELECT s.* FROM push_subs s JOIN members m ON m.user_id = s.user_id WHERE m.trip_id = ? AND s.user_id NOT IN (SELECT user_id FROM trip_bans WHERE trip_id = ?)").bind(tripId, tripId).all()).results;
 }
+// Tell everyone in a trip (except one person, usually whoever did it)
+export async function notifyTrip(env, db, tripId, message, exceptUserId = null) {
+  if (!vapidPublic(env)) return 0;
+  const subs = (await subsForTrip(db, tripId)).filter((s) => s.user_id !== exceptUserId);
+  await deliver(env, db, subs, message);
+  return subs.length;
+}
 async function deliver(env, db, subs, message) {
   for (const s of subs) {
     const r = await sendPush(env, s, message);

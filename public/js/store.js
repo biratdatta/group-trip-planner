@@ -231,8 +231,15 @@ export class DemoStore {
       places: [], votes: [],
       members: t.creator ? [{ name: t.creator, joined_at: new Date().toISOString() }] : [],
     };
+    // "Same gang again": bring the people and roles from another trip
+    const from = t.sameGangFrom && db.trips[t.sameGangFrom];
+    let gang = null;
+    if (from) {
+      const more = (from.members || []).filter((m) => m.name !== t.creator).map((m) => ({ name: m.name, joined_at: new Date().toISOString(), role: m.role === "co" || m.role === "money" ? m.role : null, upi: m.upi || null }));
+      db.trips[id].members.push(...more); gang = { copied: more.length, from: from.trip.name };
+    }
     save(db);
-    return { id };
+    return { id, ...(gang ? { gang } : {}) };
   }
   async getTrip(id) {
     const t = load().trips[id];

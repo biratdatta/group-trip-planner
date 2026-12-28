@@ -1,12 +1,13 @@
 import "./report.js";
 import { ti, tiInner } from "./icons.js";
+import { looksLikeMapsLink, isShortMapsLink, parseMapsLink, parseOpeningHours, hoursCheck, weekdayOf, DAY_NAMES, hhmm, sunTimes, isSunsetSpot, emergencyFor, parseSplitwise, splitwiseCsv } from "./tools.js";
 import { pickStore, pendingCount } from "./store.js";
 import { readExif, readVideoMeta, groupMedia } from "./media.js";
 import { drawOgCard } from "./ogcard.js";
 import { SAMPLE_CATALOG, SAMPLE_TRIP } from "./sample.js";
 import {
   CATEGORIES, searchPlaces, routeThrough, travelMatrix, photosNear, ideasNear, ideasInArea,
-  googleInfo, googleSearchLink, googleDirectionsLink, weatherAt, distancesFrom,
+  googleInfo, googleSearchLink, googleDirectionsLink, weatherAt, distancesFrom, placeAt, openingHoursFor, hospitalsNear,
 } from "./providers.js";
 import { haversineKm, estimateDrive, tally } from "./planner.js";
 import { sceneSvg, placeArt, sceneKey } from "./art.js";
@@ -285,6 +286,7 @@ async function forecastAt(loc) {
       if (!r.ok) throw new Error("weather");
       const d = await r.json();
       const data = {
+        offset: Number.isFinite(d.utc_offset_seconds) ? d.utc_offset_seconds / 60 : null,
         now: d.current ? { temp: Math.round(d.current.temperature_2m), kind: WX_KIND(d.current.weather_code), time: d.current.time } : null,
         days: (d.daily?.time || []).map((t, i) => ({ date: t, kind: WX_KIND(d.daily.weather_code[i]), max: Math.round(d.daily.temperature_2m_max[i]), min: Math.round(d.daily.temperature_2m_min[i]), rain: d.daily.precipitation_probability_max[i] ?? null,
           sunrise: d.daily.sunrise?.[i]?.slice(11, 16) || null, sunset: d.daily.sunset?.[i]?.slice(11, 16) || null, uv: d.daily.uv_index_max?.[i] ?? null, wind: d.daily.wind_speed_10m_max?.[i] != null ? Math.round(d.daily.wind_speed_10m_max[i]) : null })),
@@ -565,6 +567,252 @@ function replanFromHere() {
     <div class="dlg-actions"><button class="btn ghost" id="rpCancel">Cancel</button><button class="btn orange" id="rpGo">Use this order</button></div>`, (close) => {
     $("rpCancel").onclick = close;
     $("rpGo").onclick = () => { close(); plan.days[di].items = all; savePlan(plan, "Today now starts from where you are"); };
+  });
+}
+
+// ---- Opening hours (from OpenStreetMap, for places found through search) ----
+S.oh = {};
+let ohBusy = false;
+async function loadHours() {
+  if (ohBusy || S.store.demo && !window.OH_TEST) return;
+  const ids = (S.data?.places || []).map((p) => p.source_id).filter((x) => /^[NWR]\d+$/.test(x || "") && !(x in S.oh));
+  if (!ids.length) return;
+  ohBusy = true;
+  try {
+    const raw = await openingHoursFor(ids);
+    for (const [id, str] of Object.entries(raw)) S.oh[id] = str ? { str, week: parseOpeningHours(str) } : null;
+    if (S.page?.type === "day") renderDayPage(S.page.day, true);
+    if (S.page?.type === "place") renderPlacePage(S.page.id, true);
+    if (S.tab === "plan") renderPlan();
+  } catch {} finally { ohBusy = false; }
+}
+const hoursOf = (p) => (p?.source_id && S.oh[p.source_id]?.week) || null;
+function hoursWarnings(di, items) {
+  if (!S.data.trip.startDate) return [];
+  const wd = weekdayOf(tripDayIso(di)), out = [];
+  for (const it of items) {
+    const p = it.type === "place" && placeById(it.placeId), wk = hoursOf(p);
+    const c = wk && hoursCheck(wk, wd, it.start, it.dur);
+    if (!c || c.ok) continue;
+    if (c.closed) out.push(`${p.name} is closed on ${DAY_NAMES[wd]}`);
+    else if (c.opensAt != null) out.push(`${p.name} opens at ${hhmm(c.opensAt)}, after you get there`);
+    else if (c.closesAt != null) out.push(`${p.name} closes at ${hhmm(c.closesAt)}, before you're done`);
+    else if (c.closedBy != null) out.push(`${p.name} closes at ${hhmm(c.closedBy)}, before you get there`);
+  }
+  return out;
+}
+const allWarnings = (di, items) => [...dayWarnings(items, winFor(di), { placeOf: placeOfForWarn }), ...hoursWarnings(di, items), ...sunsetWarnings(di)];
+function hoursLine(p) {
+  const wk = hoursOf(p); if (!wk) return "";
+  const di = planDayOf(p.id), t = S.data.trip;
+  const iso = di != null && t.startDate ? tripDayIso(di) : isoDay(new Date());
+  const wd = weekdayOf(iso), spans = wk[wd];
+  const when = di != null && t.startDate ? `on Day ${di + 1} (${dayDate(di, { weekday: "short" })})` : "today";
+  const txt = spans.length ? `Open ${spans.map(([a, b]) => `${hhmm(a)}–${hhmm(b)}`).join(", ")} ${when}` : `Closed ${when}`;
+  return `<p class="hours-line${spans.length ? "" : " closed"}">${ti("clock")}${esc(txt)}</p>`;
+}
+
+// ---- Sunset: worked out on the phone for each trip day ----
+// Minutes ahead of UTC, when no forecast has told us yet. Countries whose clocks sit far from their longitude first,
+// then the phone's own zone if it's close to the place's longitude (you're probably there), else the longitude.
+const ZONES = { india: 330, "sri lanka": 330, nepal: 345, bhutan: 360, bangladesh: 360, myanmar: 390, china: 480, spain: 60, france: 60, iceland: 0, argentina: -180 };
+function guessOffset(destination, lon) {
+  const c = String(destination || "").split(",").pop().trim().toLowerCase();
+  if (ZONES[c] != null) return ZONES[c];
+  const byLon = Math.round((lon / 15) * 2) * 30, mine = -new Date().getTimezoneOffset();
+  return Math.abs(mine - byLon) <= 90 ? mine : byLon;
+}
+function sunsetFor(di) {
+  const t = S.data.trip; if (!t.startDate) return null;
+  const loc = dayArea(di)?.loc || wxLoc(); if (!loc) return null;
+  const off = fcCached(loc)?.offset ?? fcCached(wxLoc())?.offset ?? guessOffset(t.destination, loc.lon); // the forecast knows the time zone; else a good guess
+  return sunTimes(tripDayIso(di), loc.lat, loc.lon, off)?.sunset ?? null;
+}
+const sunKeepKey = () => `gtp-sunkeep-${S.tripId}`;
+// A viewpoint or beach that would be lovely at golden hour but is planned at another time: offer to move it.
+function sunsetMove(di) {
+  const t = S.data.trip; if (!t.plan?.days?.[di]) return null;
+  const ss = sunsetFor(di); if (ss == null) return null;
+  const items = dayItems(t.plan.days[di], di);
+  const golden = (it) => it.start < ss + 10 && it.start + (it.dur || 60) > ss - 40;
+  if (items.some((it) => it.type === "place" && isSunsetSpot(placeById(it.placeId)) && golden(it))) return null;
+  const keep = new Set(ls.get(sunKeepKey(), []) || []);
+  const opts = { base: endsFor(di).start, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() };
+  const mealAt = (arr) => Object.fromEntries(arr.filter((x) => x.type === "place" && placeById(x.placeId)?.category === "food" || x.kind === "meal").map((x) => [x.id, x.start]));
+  const before = mealAt(items);
+  let best = null;
+  items.forEach((w, wi) => {
+    const wp = w.type === "place" && placeById(w.placeId);
+    if (!wp || w.locked || !isSunsetSpot(wp) || keep.has(`${di}|${w.placeId}`)) return;
+    items.forEach((_, ti) => {
+      if (ti === wi) return;
+      const arr = items.map((x) => ({ ...x })); const [mv] = arr.splice(wi, 1); arr.splice(ti, 0, mv);
+      const re = recomputeTimes(arr, opts);
+      const nw = re.find((x) => x.id === w.id);
+      if (!golden(nw)) return;
+      const after = mealAt(re);
+      if (Object.entries(before).some(([id, st]) => after[id] != null && Math.abs(after[id] - st) > 75)) return;
+      const end = re[re.length - 1]; if (end.start + (end.dur || 0) > opts.window.end + 30) return;
+      const score = Math.abs(nw.start + (nw.dur || 60) / 2 - (ss - 15));
+      if (!best || score < best.score) best = { di, w, wp, nw, newItems: re, ss, score };
+    });
+  });
+  return best;
+}
+function sunsetWarnings() { return []; }
+function sunsetCardHtml(di) {
+  const m = sunsetMove(di), ss = sunsetFor(di);
+  if (!m) return "";
+  return `<div class="sun-card" data-sun="${di}|${esc(m.w.placeId)}"><div class="sun-top">${ti("sun", "sun-ic")}<div><b>Sunset is at ${fromMin(ss)}</b>
+    <span>${esc(m.wp.name)} is planned at ${fromMin(m.w.start)}. ${isOrg() ? `Move it to ${fromMin(m.nw.start)} for the golden hour?` : "It's nicer at golden hour. An organizer can move it."}</span></div></div>
+    <div class="rain-acts">${isOrg() ? `<button class="btn orange" data-sungo>Move it to ${fromMin(m.nw.start)}</button>` : ""}<button class="btn ghost" data-sunkeep>${isOrg() ? "Keep it" : "Got it"}</button></div></div>`;
+}
+function wireSunCard(root, di) {
+  const card = root.querySelector(".sun-card"); if (!card) return;
+  card.querySelector("[data-sungo]")?.addEventListener("click", () => {
+    const m = sunsetMove(di); if (!m) return;
+    const plan = structuredClone(S.data.trip.plan);
+    plan.days[di].items = m.newItems.map(({ lat, lon, ...x }) => x);
+    savePlan(plan, `Moved ${m.wp.name} to ${fromMin(m.nw.start)}, for the sunset`);
+  });
+  card.querySelector("[data-sunkeep]")?.addEventListener("click", () => { const k = ls.get(sunKeepKey(), []) || []; k.push(card.dataset.sun); ls.set(sunKeepKey(), k); card.remove(); });
+}
+
+// ---- Emergency: the local numbers and the nearest hospitals ----
+function emergencyHtml(full = true) {
+  const t = S.data.trip, em = emergencyFor(t.destination);
+  const key = `gtp-hosp-${S.tripId}`, saved = ls.get(key, null);
+  const hosp = saved?.list || null;
+  return `<div class="card-soft sos-card">
+    <div class="pk-top"><span class="x-ico sos-ico">${ti("alert")}</span><div class="grow"><h2 class="h2">Emergency</h2><p class="hint">${em.known ? `Numbers for ${esc(em.country)}.` : "We don't have this country's numbers yet. 112 works from most mobile phones."} They work offline once this page has loaded.</p></div></div>
+    <ul class="sos-nums">${em.numbers.map(([label, num]) => `<li><a href="tel:${esc(num)}"><b>${esc(num)}</b><span>${esc(label)}</span></a></li>`).join("")}</ul>
+    ${full ? `<div class="sos-hosp"><h3 class="list-title">Nearest hospitals</h3>
+      ${hosp ? (hosp.length ? `<ul class="sos-hlist">${hosp.map((h) => `<li><div class="grow"><b>${esc(h.name)}</b><small>${h.km < 1 ? `${Math.round(h.km * 1000)} m` : `${h.km.toFixed(1)} km`} from ${esc(saved.from)}${h.emergency ? " · has an emergency room" : ""}</small></div>
+          ${h.phone ? `<a class="btn ghost" href="tel:${esc(h.phone.split(/[;,]/)[0].trim())}">Call</a>` : ""}<a class="btn ghost" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [h]))}">Directions</a></li>`).join("")}</ul>`
+          : `<p class="hint">No hospitals found within 15 km on OpenStreetMap.</p>`)
+        : `<button class="btn ghost" data-findhosp>Find the nearest hospitals</button>`}</div>` : ""}
+  </div>`;
+}
+async function findHospitals(btn) {
+  const t = S.data.trip, from = t.base || wxLoc();
+  if (!from) return toast("Set where you're staying first, so we can look nearby.");
+  if (S.store.demo) return toast("Hospital search works on the live app.");
+  await busy(btn, async () => {
+    try { const list = await hospitalsNear(from.lat, from.lon); ls.set(`gtp-hosp-${S.tripId}`, { list, from: t.base ? "your stay" : t.destination.split(",")[0], at: Date.now() }); renderSosCard(); }
+    catch { toast("Couldn't look up hospitals right now. Try again in a minute."); }
+  });
+}
+function renderSosCard() {
+  const box = $("sosCard"); if (!box || !S.data) return;
+  box.innerHTML = emergencyHtml(true);
+  box.querySelector("[data-findhosp]")?.addEventListener("click", (e) => findHospitals(e.currentTarget));
+}
+
+// ---- QR code for the invite link ----
+async function showQr() {
+  const url = shareUrl();
+  let svg = "";
+  try { const { default: qrcode } = await import("/vendor/qrcode.js"); const q = qrcode(0, "M"); q.addData(url); q.make(); svg = q.createSvgTag({ cellSize: 6, margin: 3, scalable: true }); }
+  catch { return toast("Couldn't make the QR code. Copy the link instead."); }
+  dialog(`<h2 class="h2">Scan to join ${esc(S.data.trip.name)}</h2><p class="dlg-text">Friends point their phone camera at this, then tap the link that pops up.</p>
+    <div class="qr-box" role="img" aria-label="QR code for the invite link">${svg}</div><p class="qr-url">${esc(url)}</p>
+    <button class="btn ghost big" id="qrClose">Done</button>`, (close) => { $("qrClose").onclick = close; });
+}
+
+// ---- Share one day as a page (the view-only link, opened at that day) ----
+async function shareDayPage(di) {
+  let token = S.data.trip.shareToken;
+  await busy(null, async () => {
+    if (!token) { token = await S.store.setPublic(S.tripId, true); await reload(); }
+    const url = `${location.origin}/v/${token}?day=${di + 1}`;
+    const title = `Day ${di + 1} of ${S.data.trip.name}`;
+    if (navigator.share) { try { await navigator.share({ title, url }); return; } catch (e) { if (e?.name === "AbortError") return; } }
+    await copy(url);
+    toast("Link copied. Anyone with it sees this day's plan and map, without names or money.", 4200);
+  });
+}
+
+// ---- Same gang again: a new trip with the same people and roles ----
+function gangDialog() {
+  const t = S.data.trip;
+  dialog(`<h2 class="h2">New trip with this group</h2><p class="dlg-text">Everyone from ${esc(t.name)} comes along with the same roles, and gets a notification. They can leave the new trip any time.</p>
+    <form id="gangForm" class="gang-form" autocomplete="off">
+      <label>Trip name <input id="gName" class="pill-input plain" required maxlength="80" placeholder="Manali in March"></label>
+      <label>Where to? <div class="search-wrap"><input id="gDest" class="pill-input plain" required maxlength="120" placeholder="Manali"><ul class="suggest" id="gDestList" hidden></ul></div></label>
+      <div class="row2"><label>Days <input id="gDays" class="pill-input plain" type="number" min="1" max="30" value="${t.days}"></label><label>Start date <span class="opt-l">optional</span><input id="gStart" class="pill-input plain" type="date"></label></div>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="gCancel">Cancel</button><button class="btn orange" type="submit">Make the trip</button></div>
+    </form>`, (close) => {
+    let pick = null;
+    wireSearch($("gDest"), $("gDestList"), { layer: DEST_LAYERS, demoFallback: false, onPick: (r) => { pick = r; $("gDest").value = r.address ? `${r.name}, ${r.address.split(", ").slice(-1)[0]}` : r.name; } });
+    $("gDest").addEventListener("input", () => (pick = null));
+    $("gCancel").onclick = close;
+    $("gangForm").onsubmit = (e) => {
+      e.preventDefault();
+      busy(e.submitter, async () => {
+        const dest = $("gDest").value.trim();
+        if (!pick) { try { pick = (await searchPlaces(dest, { limit: 1, layer: DEST_LAYERS }))[0]; } catch {} }
+        const r = await S.store.createTrip({ name: $("gName").value.trim(), destination: dest, center: pick ? [pick.lat, pick.lon] : null, bbox: pick?.bbox || null,
+          days: +$("gDays").value || 3, startDate: $("gStart").value || null, creator: S.me, sameGangFrom: S.tripId });
+        setMe(r.id, r.name || S.me);
+        close(); S.tab = "home"; location.hash = r.id;
+        setTimeout(() => toast(r.gang?.copied ? `New trip made with ${r.gang.copied} ${r.gang.copied === 1 ? "person" : "people"} from ${t.name}.` : "New trip made."), 600);
+      });
+    };
+  });
+}
+function renderGangCard() {
+  const box = $("gangCard"); if (!box) return;
+  box.innerHTML = `<div class="card-soft gang-card"><div class="pk-top"><span class="x-ico">${ti("users-group")}</span><div class="grow"><h2 class="h2">Travel again</h2><p class="hint">Start another trip with the same group, or see every place you've been on your travel map.</p></div></div>
+    <div class="gang-acts">${isOrg() ? `<button class="btn orange" data-gang>New trip with this group</button>` : ""}<a class="btn ghost" href="/travel">Your travel map</a></div></div>`;
+  box.querySelector("[data-gang]")?.addEventListener("click", gangDialog);
+}
+
+// ---- Splitwise: import a group's export, or download ours in its layout ----
+function exportMenu() {
+  menuBox("Expenses", [["csv", "Download as a spreadsheet (CSV)"], ["sw", "Download in Splitwise's layout"], ...(canMoney() ? [["imp", "Import from Splitwise"]] : [])]).then((k) => {
+    if (k === "csv") exportCsv();
+    if (k === "sw") exportSplitwise();
+    if (k === "imp") importSplitwisePick();
+  });
+}
+function exportSplitwise() {
+  const { trip, expenses = [], members = [] } = S.data;
+  if (!expenses.length) return toast("No expenses to download yet.");
+  const people = [...new Set([...members.map((m) => m.name), ...expenses.flatMap((e) => [e.paid_by, ...e.split.map((x) => x.name)])])];
+  const blob = new Blob(["\ufeff" + splitwiseCsv(expenses, trip.currency || "INR", people)], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `${trip.name.replace(/[^\w\- ]+/g, "").trim() || "trip"} for Splitwise.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function importSplitwisePick() {
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".csv,text/csv";
+  inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; importSplitwise(parseSplitwise(await f.text())); };
+  inp.click();
+}
+function importSplitwise(res) {
+  if (res.error) return dialog(`<h2 class="h2">Couldn't read that file</h2><p class="dlg-text">${esc(res.error)}</p><button class="btn orange big" id="swOk">OK</button>`, (c) => { $("swOk").onclick = c; });
+  const cur = S.data.trip.currency || "INR";
+  const rows = res.rows.filter((x) => !x.currency || x.currency === cur), other = res.rows.length - rows.length;
+  if (!rows.length) return dialog(`<h2 class="h2">Nothing to import</h2><p class="dlg-text">${other ? `All the expenses are in another currency than this trip's (${esc(cur)}).` : "No expenses were found in that file."}</p><button class="btn orange big" id="swOk">OK</button>`, (c) => { $("swOk").onclick = c; });
+  const members = S.data.members.map((m) => m.name);
+  const guess = (n) => members.find((m) => m.toLowerCase() === n.toLowerCase()) || members.find((m) => m.split(" ")[0].toLowerCase() === n.split(" ")[0].toLowerCase()) || "";
+  const total = rows.filter((x) => x.kind === "expense").reduce((a, x) => a + x.amount, 0);
+  dialog(`<h2 class="h2">Import from Splitwise</h2><p class="dlg-text">${rows.length} line${rows.length === 1 ? "" : "s"}, ${fmtMoney(total, cur)} in expenses.${other ? ` ${other} in other currencies will be left out.` : ""}${res.skipped.length ? ` ${res.skipped.length} line${res.skipped.length === 1 ? "" : "s"} can't be brought over (${esc([...new Set(res.skipped.map((x) => x.why))].join(", "))}).` : ""} Match each Splitwise name to someone in this trip:</p>
+    <ul class="sw-map">${res.people.map((n, i) => `<li><span>${esc(n)}</span><select data-swi="${i}" aria-label="Who is ${esc(n)} here?"><option value="">Keep as ${esc(n)} (not on Roamies)</option>${members.map((m) => `<option ${guess(n) === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></li>`).join("")}</ul>
+    <div class="dlg-actions"><button type="button" class="btn ghost" id="swCancel">Cancel</button><button class="btn orange" id="swGo">Import ${rows.length}</button></div>`, (close) => {
+    $("swCancel").onclick = close;
+    $("swGo").onclick = (e) => busy(e.currentTarget, async () => {
+      const map = Object.fromEntries(res.people.map((n, i) => [n, document.querySelector(`[data-swi="${i}"]`).value || n]));
+      let done = 0;
+      for (const x of rows) {
+        const merged = new Map();
+        for (const sp of x.split) { const nm = map[sp.name] || sp.name; merged.set(nm, (merged.get(nm) || 0) + sp.share); }
+        await S.store.addExpense(S.tripId, { kind: x.kind, description: x.description, category: x.category, amount: x.amount, paidBy: map[x.paidBy] || x.paidBy,
+          split: [...merged].map(([name, share]) => ({ name, share })), spentOn: x.date, splitMode: x.kind === "payment" ? null : "exact", by: S.me });
+        done++; e.currentTarget.textContent = `Importing ${done} of ${rows.length}…`;
+      }
+      close(); await reload(); toast(`Imported ${done} from Splitwise`);
+    });
   });
 }
 
@@ -1989,7 +2237,7 @@ function render() {
   renderPlanParts();
   renderGroup();
   renderNotifCard($("notifCardYou"));
-  renderShareCard(); renderCopyCard(); renderWrapCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
+  renderShareCard(); renderCopyCard(); renderWrapCard(); renderSosCard(); renderGangCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
   clearTimeout(S.ogT); S.ogT = setTimeout(refreshOg, 2500);
   wirePeople();
   renderMoney();
@@ -1998,6 +2246,7 @@ function render() {
   drawBigMap(false);
   if (S.page?.type === "place") { if (placeById(S.page.id)) renderPlacePage(S.page.id, true); else closePage(); }
   if (S.page?.type === "day") renderDayPage(S.page.day, true);
+  loadHours();
 }
 
 // ---- home tab -----------------------------------------------------------------------------------
@@ -2096,6 +2345,12 @@ function wireSearch(input, list, { onPick, bias, layer, demoFallback = true }) {
   const run = debounce(async () => {
     const q = input.value.trim();
     if (q.length < 2) { list.hidden = true; return; }
+    if (!layer && looksLikeMapsLink(q)) {
+      list.innerHTML = `<li class="empty">Reading the Google Maps link…</li>`; list.hidden = false;
+      try { const found = await placeFromMapsLink(q, bias?.()); show(found ? [found] : [], "Couldn't find a place in that link. Try searching by its name."); }
+      catch (e) { show([], e.message || "Couldn't read that link. Try searching by the place's name."); }
+      return;
+    }
     try { show(await searchPlaces(q, { ...(bias?.() || {}), layer })); }
     catch {
       if (S.store.demo && demoFallback) {
@@ -2119,6 +2374,32 @@ function wireSearch(input, list, { onPick, bias, layer, demoFallback = true }) {
   const pick = (i) => { const r = items[i]; if (!r) return; list.hidden = true; onPick(r); };
   list.addEventListener("mousedown", (e) => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
   document.addEventListener("click", (e) => { if (!list.contains(e.target) && e.target !== input) list.hidden = true; });
+}
+// A place from a pasted Google Maps link: full links are read here; short ones go through our server first.
+async function placeFromMapsLink(q, bias = {}) {
+  let url = q;
+  if (isShortMapsLink(q)) {
+    if (S.store.demo) throw new Error("Short Maps links work on the live app. In the demo, paste the full link or search by name.");
+    const r = await fetch(`/api/maplink?u=${encodeURIComponent(q)}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Couldn't open that link.");
+    url = d.url;
+  }
+  const m = parseMapsLink(url);
+  if (!m) return null;
+  const tag = (x) => ({ ...x, kind: `From Google Maps${x.kind ? ` · ${x.kind}` : ""}` });
+  if (m.name) {
+    try {
+      const res = await searchPlaces(m.name, { center: m.lat != null ? [m.lat, m.lon] : bias.center || null, limit: 6 });
+      const scored = res.map((x) => ({ x, d: m.lat != null ? haversineKm(m, x) : 0 })).sort((a, b) => a.d - b.d);
+      if (scored[0] && (m.lat == null || scored[0].d < 1.5)) return tag(scored[0].x);
+    } catch {}
+  }
+  if (m.lat != null) {
+    if (!m.name) { try { const p0 = await placeAt(m.lat, m.lon); if (p0?.name) return tag(p0); } catch {} }
+    return { name: m.name || "Pinned place", lat: m.lat, lon: m.lon, address: "From a Google Maps link", kind: "From Google Maps", category: "other", sourceId: null };
+  }
+  return null;
 }
 const tripBias = () => {
   const t = S.data?.trip;
@@ -2264,6 +2545,7 @@ function renderPlacePage(id, refresh) {
   $("pageBody").innerHTML = `
     <h2 class="title">${esc(p.name)}</h2>
     <div class="place-line">${I.pin}${esc(p.address || S.data.trip.destination)}</div>
+    ${hoursLine(p)}
     <p class="desc">${esc(placeDesc(p))}${di != null ? ` Planned for Day ${di + 1}${dayDate(di) ? `, ${esc(dayDate(di))}` : ""}.` : ""}${base ? ` ${drive ? `${fmtMin(drive.minutes)} drive from your stay${drive.estimated ? " (estimate)" : ""}.` : ""}` : ""}</p>
     <div class="duo"><div class="mini-map" id="placeMapSlot"></div>${weatherCard(S.weather.has(p.id) ? S.weather.get(p.id) : undefined)}</div>
     <div class="trio">
@@ -2463,6 +2745,7 @@ function todayCardHtml() {
     <div class="today-acts">
       ${nextPlace ? `<a class="btn orange" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [nextPlace]))}">${I.route}Go to ${esc(nextPlace.name)}</a>` : ""}
       <button class="btn ghost" data-open-day="${di}">See today</button>
+      <button class="btn ghost sos-mini" data-sos>${ti("alert")}Emergency</button>
       <a class="btn ghost wa-mini" target="_blank" rel="noopener" href="${esc(waHref(dayShareText(di)))}">${WA_IC}Share today</a>
       ${isOrg() && next ? `<button class="btn ghost late-btn">Running late?</button>` : ""}
       ${S.here ? `<button class="btn ghost" data-near-me>What's near me</button>${isOrg() && next ? `<button class="btn ghost" data-replan>Re-plan from here</button>` : ""}` : `<button class="btn ghost here-btn" data-here>${I.pin}Use my location</button>`}
@@ -2474,6 +2757,10 @@ function wireToday(root) {
   root.querySelector("[data-here]")?.addEventListener("click", (e) => useHere(e.currentTarget));
   root.querySelector("[data-near-me]")?.addEventListener("click", nearMe);
   root.querySelector("[data-replan]")?.addEventListener("click", replanFromHere);
+  root.querySelector("[data-sos]")?.addEventListener("click", () => dialog(emergencyHtml(true) + `<button class="btn ghost big" id="sosClose" style="margin-top:12px">Close</button>`, (close) => {
+    $("sosClose").onclick = close;
+    $("dialogBody").querySelector("[data-findhosp]")?.addEventListener("click", async (e) => { await findHospitals(e.currentTarget); close(); $("dialogBody") && root.querySelector("[data-sos]")?.click(); });
+  }));
 }
 function runningLate() {
   const di = tripDayIndex(); if (di == null) return;
@@ -2581,7 +2868,7 @@ function renderPlan() {
     const items = dayItems(d, di);
     const stops = items.filter((i) => i.type === "place").map((i) => byId.get(i.placeId)).filter(Boolean);
     const lead = stops[0];
-    const warns = dayWarnings(items, winFor(di), { placeOf: placeOfForWarn });
+    const warns = allWarnings(di, items);
     const ups = fb.filter((f) => f.day === di && f.kind === "up").length, downs = fb.filter((f) => f.day === di && f.kind === "down").length, comments = fb.filter((f) => f.day === di && f.kind === "comment").length;
     const att = d.attendees;
     return `<article class="gcard day-card" data-day="${di}" style="--i:${di}">
@@ -2764,7 +3051,8 @@ async function buildPlan() {
     const k = d.items.filter((x) => (x.locked && (x.type === "custom" || placeById(x.placeId))) || (x.type === "custom" && !x.auto));
     if (k.length) keep[i] = k.map((x) => ({ ...x, locked: true }));
   });
-  const res = planItineraryMulti({ places: withVotes, base: b, days: t.days, prefs: pr, keep, travel });
+  const sunsets = Array.from({ length: t.days }, (_, i) => sunsetFor(i));
+  const res = planItineraryMulti({ places: withVotes, base: b, days: t.days, prefs: pr, keep, travel, sunsets });
   // Moving day: start with checking out and moving to the next stay.
   res.days.forEach((d, i) => {
     const e = endsFor(i);
@@ -2845,8 +3133,9 @@ function renderDayPage(di, refresh) {
   const stops = items.filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter(Boolean);
   const color = DAY_COLORS[di % DAY_COLORS.length];
   const win = winFor(di);
-  const warns = dayWarnings(items, win, { placeOf: placeOfForWarn });
+  const warns = allWarnings(di, items);
   const pr = prefsNow();
+  const ssDay = sunsetFor(di);
   $("pageHeart").hidden = true;
   if (!refresh || !$("dayMap")) {
     $("pageHero").innerHTML = `<div class="hero-map" id="dayMap"></div>`;
@@ -2874,7 +3163,8 @@ function renderDayPage(di, refresh) {
   $("pageBody").innerHTML = `
     <h2 class="title">Day ${di + 1}</h2>
     <div class="place-line">${I.pin}${esc(S.data.trip.destination)}${dayDate(di) ? ` · ${esc(dayDate(di, { weekday: "long", day: "numeric", month: "long" }))}` : ""}</div>
-    <div class="stats">${items.length ? `<span><i style="background:${color}"></i>${fromMin(items[0].start)}–${fromMin(dayEnd(items))}</span><span>${stops.length} stop${stops.length === 1 ? "" : "s"}</span><span>${fmtDur(travelTotal)} ${pr.mode === "walk" ? "walking" : pr.mode === "transit" ? "in transit" : "driving"}</span>` : `<span>Free day</span>`}</div>
+    <div class="stats">${items.length ? `<span><i style="background:${color}"></i>${fromMin(items[0].start)}–${fromMin(dayEnd(items))}</span><span>${stops.length} stop${stops.length === 1 ? "" : "s"}</span><span>${fmtDur(travelTotal)} ${pr.mode === "walk" ? "walking" : pr.mode === "transit" ? "in transit" : "driving"}</span>` : `<span>Free day</span>`}${ssDay != null ? `<span class="sunset-chip">${ti("sun")}Sunset ${fromMin(ssDay)}</span>` : ""}</div>
+    ${sunsetCardHtml(di)}
     ${org ? `<div class="theme-row"><label>Theme <select id="dTheme"><option value="">No theme</option>${Object.entries(THEMES).map(([k, v]) => `<option value="${k}" ${pr.themes[di] === k ? "selected" : ""}>${v}</option>`).join("")}</select></label><span class="hint" style="margin:0">Used next time you tap Make the plan</span></div>`
       : d.theme && THEMES[d.theme] ? `<p class="desc">${esc(THEMES[d.theme])}</p>` : ""}
     ${warns.length ? `<ul class="warns">${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
@@ -2917,6 +3207,7 @@ function renderDayPage(di, refresh) {
     ${org ? `<button class="btn ghost big" id="dAdd" style="margin-top:12px">+ Add to this day</button>` : ""}
     ${link ? `<a class="btn orange big maps-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}
     ${items.length ? `<a class="btn ghost big wa-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(waHref(dayShareText(di)))}">${WA_IC}Send Day ${di + 1} to WhatsApp</a>` : ""}
+    ${items.length && org && !S.store.demo ? `<button class="btn ghost big share-day" id="dSharePage" style="margin-top:10px">${ti("share")}Share Day ${di + 1} as a page</button>` : ""}
     <div class="fb">
       <h3 class="list-title">What does the group think?</h3>
       <div class="fb-votes"><button class="fb-btn ${mine === "up" ? "on" : ""}" data-fb="up">👍 Looks good <b>${ups.length}</b></button><button class="fb-btn ${mine === "down" ? "on" : ""}" data-fb="down">👎 Needs changes <b>${downs.length}</b></button></div>
@@ -2938,6 +3229,8 @@ function renderDayPage(di, refresh) {
   // organizer editing
   $("dTheme").onchange = (e) => { const th = { ...prefsNow().themes }; if (e.target.value) th[di] = e.target.value; else delete th[di]; savePrefsPatch({ themes: th }, e.target.value ? `Day ${di + 1} is a ${THEMES[e.target.value]}. Tap Make the plan to fill it.` : "Theme removed"); };
   $("dRetime")?.addEventListener("click", () => editDay(di, () => {}, "Times recalculated"));
+  wireSunCard($("pageBody"), di);
+  $("dSharePage")?.addEventListener("click", () => shareDayPage(di));
   $("dAdd").onclick = () => addToDayDialog(di);
   const at = (k) => (fn) => editDay(di, (pl) => fn(pl.days[di].items, pl));
   body.querySelectorAll("[data-up]").forEach((x) => (x.onclick = () => at(+x.dataset.up)((its) => { const k = +x.dataset.up; [its[k - 1], its[k]] = [its[k], its[k - 1]]; })));
@@ -3479,6 +3772,7 @@ function expenseForm(existing, opts = {}) {
   });
 }
 
+function exportCsvClick() { return exportMenu(); }
 function exportCsv() {
   const { trip, expenses = [] } = S.data;
   if (!expenses.length) return toast("No expenses to download yet.");
@@ -3699,6 +3993,7 @@ function showHome() {
   let list = ls.get("gtp-recent", []);
   if (S.store.demo && !list.some((x) => x.id === SAMPLE_TRIP.trip.id)) list = [...list, { id: SAMPLE_TRIP.trip.id, name: SAMPLE_TRIP.trip.name + " (sample)", destination: SAMPLE_TRIP.trip.destination }];
   renderRecent(list);
+  $("travelLink").hidden = !(authOn() && S.user);
   // Signed in: your trips come from your account, so they match on every device.
   if (authOn() && S.user) S.store.myTrips().then((mine) => { if (mine && !$("home").hidden) renderRecent(mine); }).catch(() => {});
   if (!$("cMe").value) $("cMe").value = ls.get("gtp-me", "") || "";
@@ -3867,7 +4162,8 @@ function wireTrip() {
     if (v && !UPI_RE.test(v)) return toast("That doesn't look like a UPI ID (like name@okaxis).");
     busy(ev.submitter, async () => { await S.store.setMyUpi(S.tripId, v, S.me); await reload(); toast(v ? "UPI ID saved. Friends can now pay you in one tap." : "UPI ID removed."); });
   };
-  $("exportCsv").onclick = exportCsv;
+  $("exportCsv").onclick = exportMenu;
+  $("showQr")?.addEventListener("click", showQr);
   $("renameMe").onclick = async () => {
     const n = await askName([]);
     if (!n || n === S.me) return;

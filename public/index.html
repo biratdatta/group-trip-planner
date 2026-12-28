@@ -247,6 +247,7 @@
   <p class="home-sub">Everyone adds places, the group votes, and you get a plan for each day. <a class="home-about" href="#about">See how it works</a></p>
 
   <div id="recent"></div>
+  <a class="travel-link" href="/travel" id="travelLink" hidden><span class="travel-ic"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.972 11.291a9 9 0 1 0 -8.322 9.686"/> <path d="M3.6 9h16.8"/> <path d="M3.6 15h8.9"/> <path d="M11.5 3a17 17 0 0 0 0 18"/> <path d="M12.5 3a16.986 16.986 0 0 1 2.578 9.018"/> <path d="M21.121 20.121a3 3 0 1 0 -4.242 0c.418 .419 1.125 1.045 2.121 1.879c1.051 -.89 1.759 -1.516 2.121 -1.879"/> <path d="M19 18v.01"/></svg></span><b>Your travel map</b><small>Every place from your trips, on one map</small></a>
   <div id="installHome"></div>
  </div>
  <div class="home-forms">
@@ -311,7 +312,7 @@
     <div class="search-row">
       <div class="search-wrap grow">
         <svg class="ti s-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/> <path d="M21 21l-6 -6"/></svg>
-        <input id="addInput" class="pill-input" placeholder="Search a place to add" maxlength="120" autocomplete="off">
+        <input id="addInput" class="pill-input" placeholder="Search, or paste a Google Maps link" maxlength="400" autocomplete="off">
         <ul id="addList" class="suggest" hidden></ul>
       </div>
       <button class="round big" id="filterBtn" aria-label="Filter by vote">
@@ -424,7 +425,7 @@
     <div class="card-soft">
       <h2 class="h2">Invite friends</h2>
       <p class="hint">Send this link. Anyone with it can add places and vote.</p>
-      <div class="copy-row"><input id="shareLink" class="pill-input plain" readonly aria-label="Invite link"><button id="copyLink" class="btn orange">Copy</button></div>
+      <div class="copy-row"><input id="shareLink" class="pill-input plain" readonly aria-label="Invite link"><button id="copyLink" class="btn orange">Copy</button><button id="showQr" class="btn ghost qr-btn" aria-label="Show a QR code to scan">QR</button></div>
     </div>
     <h3 class="trip-sub">Who's in</h3>
     <ul id="memberList" class="members"></ul>
@@ -456,7 +457,9 @@
       </form>
     </div>
       <div id="shareCard"></div>
+      <div id="sosCard"></div>
       <div id="copyCard"></div>
+      <div id="gangCard"></div>
       <div id="wrapCard"></div>
       <div class="card-soft danger-card">
       <h2 class="h2">Leave or delete</h2>

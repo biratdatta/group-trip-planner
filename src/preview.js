@@ -5,6 +5,7 @@ export const PREVIEW_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS og_images (trip_id TEXT PRIMARY KEY, hash TEXT NOT NULL, data BLOB NOT NULL, updated_at TEXT NOT NULL)`,
 ];
 import { listedView } from "./seo.js";
+import { publicTrip } from "./more.js";
 const DEFAULT = {
   title: "Roamies · Plan a trip together",
   description: "Add places, vote with friends, and get a plan for each day. Free.",
@@ -49,9 +50,16 @@ export async function servePage(env, request, url, { ensureSchema, allowed }) {
   // Listed in the gallery: a page search engines may show, with the plan written in
   const seo = kind === "v" && t ? await listedView(env.DB, key, origin).catch(() => null) : null;
   if (seo) text = { title: seo.title, description: seo.description };
+  // One shared day (/v/<link>?day=2): its own title and the day's stops
+  const day = kind === "v" && t ? parseInt(url.searchParams.get("day") || "", 10) : NaN;
+  if (day >= 1 && day <= 30) {
+    const d = await publicTrip(env.DB, key).catch(() => null);
+    const stops = d?.plan?.days?.[day - 1]?.stops?.map((id) => d.places.find((p) => p.id === id)?.name).filter(Boolean) || [];
+    if (stops.length) text = { title: `Day ${day} of ${t.name} · Roamies`, description: `${t.destination}: ${stops.slice(0, 6).join(" → ")}${stops.length > 6 ? " and more" : ""}` };
+  }
   // Never put the invite id in a view-only page's tags: the picture is fetched by the view link instead.
   const image = t?.og ? `${origin}/api/og/${kind === "v" ? `v/${key}` : key}.jpg?h=${t.og}` : `${origin}/og.png`;
-  const page = `${origin}${url.pathname}`;
+  const page = `${origin}${url.pathname}${url.searchParams.get("day") ? `?day=${encodeURIComponent(url.searchParams.get("day"))}` : ""}`;
   const set = (sel, value) => ({ element(e) { e.setAttribute("content", value); } });
   const res = new HTMLRewriter()
     .on("title", { element(e) { e.setInnerContent(text.title); } })

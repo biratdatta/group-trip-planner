@@ -184,12 +184,14 @@ export function timeKind(p) {
   return p.category;
 }
 const KIND_TARGET = { sunset: 17 * 60 + 30, breakfast: 9 * 60 + 15 };
-function targetsFor(list) {
+// sunset: that day's sunset in minutes, when known. Viewpoints aim for golden hour; beaches run into it.
+function targetsFor(list, sunset = null) {
   const t = new Map();
-  for (const p of list) { const k = timeKind(p); if (k !== p.category && (KIND_TARGET[k] || TARGET[k])) t.set(p.id, KIND_TARGET[k] ?? TARGET[k]); }
+  const kindT = (k) => (k === "sunset" && sunset ? sunset - 50 : KIND_TARGET[k]);
+  for (const p of list) { const k = timeKind(p); if (k !== p.category && (kindT(k) || TARGET[k])) t.set(p.id, kindT(k) ?? TARGET[k]); }
   const foods = list.filter((p) => p.category === "food" && !t.has(p.id));
   foods.forEach((p, i) => t.set(p.id, i === 0 ? LUNCH : i === 1 ? DINNER : 16 * 60 + 30));
-  for (const p of list) if (!t.has(p.id)) t.set(p.id, TARGET[p.category] ?? 12 * 60);
+  for (const p of list) if (!t.has(p.id)) t.set(p.id, p.category === "beach" && sunset ? Math.min(TARGET.beach, sunset - 120) : TARGET[p.category] ?? 12 * 60);
   return t;
 }
 
@@ -197,7 +199,7 @@ function targetsFor(list) {
 export function scheduleDay({ places, base, window, prefs, kept = [], travel }) {
   prefs = cleanPrefs(prefs);
   const tv = travel || ((a, b) => travelMinutes(a, b, prefs.mode));
-  const targets = targetsFor(places);
+  const targets = targetsFor(places, window.sunset || null);
   const left = [...places];
   const fixed = [...kept].sort((a, b) => a.start - b.start);
   const items = [];
@@ -287,7 +289,7 @@ export function dayWarnings(items, window, { placeOf } = {}) {
 // ---- 3. whole plan ------------------------------------------------------------------------
 // places: [{id, name, category, lat, lon, yes, no}] already filtered to what should be planned.
 // keep: previous plan items that are locked or custom, by day index.
-export function planItinerary({ places, base, days, prefs, keep = {}, travel, windowsFor }) {
+export function planItinerary({ places, base, days, prefs, keep = {}, travel, windowsFor, sunsets }) {
   prefs = cleanPrefs(prefs);
   const keptPlaceIds = new Set(Object.values(keep).flat().filter((i) => i.type === "place").map((i) => i.placeId));
   const free = places.filter((p) => !keptPlaceIds.has(p.id));
@@ -295,7 +297,7 @@ export function planItinerary({ places, base, days, prefs, keep = {}, travel, wi
   const byId = new Map(places.map((p) => [p.id, p]));
   const out = dayLists.map((list, d) => {
     const kept = (keep[d] || []).map((k) => (k.type === "place" ? { ...k, ...(byId.get(k.placeId) ? { lat: byId.get(k.placeId).lat, lon: byId.get(k.placeId).lon } : {}) } : k));
-    const items = scheduleDay({ places: list, base, window: windows[d], prefs, kept, travel });
+    const items = scheduleDay({ places: list, base, window: sunsets?.[d] != null ? { ...windows[d], sunset: sunsets[d] } : windows[d], prefs, kept, travel });
     return { items: items.map(({ lat, lon, ...i }) => i), stops: items.filter((i) => i.type === "place").map((i) => i.placeId), theme: prefs.themes[d] || null };
   });
   return { days: out, unplaced: unplaced.map((p) => p.id) };
@@ -353,7 +355,7 @@ const key = (b) => (b ? `${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}` : "none"
 
 // Plan with several stays: each place goes to the stretch of days around its nearest stay,
 // then each stretch is planned on its own (pins and themes still apply).
-export function planItineraryMulti({ places, base, days, prefs, keep = {}, travel }) {
+export function planItineraryMulti({ places, base, days, prefs, keep = {}, travel, sunsets }) {
   prefs = cleanPrefs(prefs);
   const ends = Array.from({ length: days }, (_, i) => dayEnds(i, base, prefs));
   const groups = [];
@@ -362,7 +364,7 @@ export function planItineraryMulti({ places, base, days, prefs, keep = {}, trave
     const last = groups[groups.length - 1];
     if (last && key(last.base) === key(b)) last.days.push(i); else groups.push({ base: b, days: [i] });
   }
-  if (groups.length < 2) return planItinerary({ places, base: ends[0]?.end || base, days, prefs, keep, travel });
+  if (groups.length < 2) return planItinerary({ places, base: ends[0]?.end || base, days, prefs, keep, travel, sunsets });
   const groupOfDay = (d) => groups.findIndex((g) => g.days.includes(d));
   const buckets = groups.map(() => []);
   for (const p of places) {
@@ -387,7 +389,7 @@ export function planItineraryMulti({ places, base, days, prefs, keep = {}, trave
     };
     const subKeep = Object.fromEntries(Object.entries(keep).filter(([d]) => gr.days.includes(+d)).map(([d, v]) => [local(+d), v]));
     // Keep the real first/last-day hours for the whole trip.
-    const res = planItinerary({ places: buckets[gi], base: gr.base, days: gr.days.length, prefs: sub, keep: subKeep, travel, windowsFor: (j) => dayWindow(gr.days[j], days, prefs) });
+    const res = planItinerary({ places: buckets[gi], base: gr.base, days: gr.days.length, prefs: sub, keep: subKeep, travel, windowsFor: (j) => dayWindow(gr.days[j], days, prefs), sunsets: sunsets ? gr.days.map((d) => sunsets[d]) : undefined });
     res.days.forEach((d, j) => { out.days[gr.days[j]] = d; });
     out.unplaced.push(...res.unplaced);
   });

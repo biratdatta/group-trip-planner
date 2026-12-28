@@ -7,9 +7,10 @@ import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { SAMPLE_SCHEMA, makeSample } from "./sample.js";
 import { serveGallery, robots, sitemap } from "./seo.js";
+import { resolveMapLink, copyGang, canBringGang, travelData } from "./plus.js";
 import { ERRORS_SCHEMA, logError, cleanReport, serverWhere, errorList, pruneErrors } from "./errors.js";
 import { DISCOVER_SCHEMA, discoverDeleteTrip, tripIdeas, galleryList, setGallery } from "./discover.js";
-import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
+import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace, notifyTrip } from "./extras.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
 // Everything else (the page, map, search, routes, photos) runs in the browser
@@ -568,7 +569,7 @@ async function handleApi(request, env) {
     res.headers.append("set-cookie", sessionCookie(url, "", 0));
     return res;
   }
-  if (parts[0] === "me" && method === "GET") {
+  if (parts[0] === "me" && !parts[1] && method === "GET") {
     if (!authOn) return json({ auth: false, user: null });
     return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture, admin: isAdmin(env, user) } }) : bad("Sign in first", 401);
   }
@@ -595,6 +596,18 @@ async function handleApi(request, env) {
     if (!src) return bad("This link isn't shared any more", 404);
     const made = await copyTrip(db, src.id, user, memberName, randomId(12));
     return json(made, 201);
+  }
+  // GET /api/maplink?u=<Google Maps short link> -> the full address, so the app can read the place from it
+  if (parts[0] === "maplink" && method === "GET") {
+    if (!user) return bad("Sign in first", 401);
+    if (!(await allowed(env.AUTH_LIMITER, "ml:" + user.id))) return bad("Too many links at once. Wait a minute.", 429);
+    const r = await resolveMapLink(url.searchParams.get("u"));
+    return r.error ? bad(r.error, 400) : json(r);
+  }
+  // GET /api/me/travel -> my trips and their places, for the travel map
+  if (parts[0] === "me" && parts[1] === "travel" && method === "GET") {
+    if (!user) return bad("Sign in first", 401);
+    return json(await travelData(db, user));
   }
   // GET /api/admin -> numbers for the app's owner (emails in ADMIN_EMAILS)
   if (parts[0] === "admin" && !parts[1] && method === "GET") {
@@ -709,13 +722,26 @@ async function handleApi(request, env) {
     const center = Array.isArray(body.center) ? [num(body.center[0], -90, 90), num(body.center[1], -180, 180)] : [null, null];
     const bbox = Array.isArray(body.bbox) && body.bbox.length === 4 && body.bbox.every((v) => Number.isFinite(Number(v)))
       ? JSON.stringify(body.bbox.map(Number)) : null;
+    if (user && typeof body.sameGangFrom === "string") {
+      const chk = /^[a-z0-9]{6,12}$/.test(body.sameGangFrom) ? await canBringGang(db, user, body.sameGangFrom) : { error: "That trip wasn't found." };
+      if (chk.error) return bad(chk.error, 403);
+    }
     const id = randomId(12);
     await db.prepare(
       `INSERT INTO trips (id, name, destination, center_lat, center_lon, bbox, days, start_date, group_size, created_at, owner_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, name, destination, center[0], center[1], bbox, int(body.days, 1, 30, 3),
       text(body.startDate, 10) || null, int(body.groupSize, 1, 200, null), new Date().toISOString(), user?.id || null).run();
-    if (user) return json({ id, name: await memberName(db, id, user) }, 201);
+    if (user) {
+      const myName = await memberName(db, id, user);
+      // "Same gang again": bring the people (and roles) from another trip, and tell them
+      let gang = null;
+      if (typeof body.sameGangFrom === "string" && /^[a-z0-9]{6,12}$/.test(body.sameGangFrom)) {
+        gang = await copyGang(db, user, body.sameGangFrom, id);
+        if (gang.copied) await notifyTrip(env, db, id, { title: `New trip: ${name}`, body: `${myName} started a new trip with the same group. Add places and vote.`, url: `/#${id}` }, user.id).catch(() => {});
+      }
+      return json({ id, name: myName, ...(gang ? { gang } : {}) }, 201);
+    }
     const creator = text(body.creator, 40);
     if (creator) await db.prepare("INSERT OR IGNORE INTO members (trip_id, name, joined_at) VALUES (?, ?, ?)").bind(id, creator, new Date().toISOString()).run();
     return json({ id }, 201);

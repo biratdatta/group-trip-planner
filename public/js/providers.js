@@ -245,3 +245,42 @@ export async function weatherAt(lat, lon) {
   const kind = code <= 1 ? "sun" : code <= 3 ? "cloud" : code <= 48 ? "fog" : code <= 67 || (code >= 80 && code <= 82) ? "rain" : code <= 86 ? "snow" : "storm";
   return { temp: Math.round(c.temperature_2m), label: WMO[code] || "Weather", kind, isDay: !!c.is_day, localTime: c.time };
 }
+
+// ---- a place from its coordinates (Photon reverse) -------------------------------------------
+export async function placeAt(lat, lon) {
+  const d = await getJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&lang=en&limit=1`);
+  const f = (d.features || [])[0]; if (!f) return null;
+  const p = f.properties || {}; const [plon, plat] = f.geometry.coordinates;
+  return { name: p.name || p.street || null, lat: plat, lon: plon, address: photonLabel(p), kind: (p.osm_value || "").replace(/_/g, " "),
+    category: categoryFromOsm(p.osm_key, p.osm_value), sourceId: p.osm_type && p.osm_id ? `${p.osm_type}${p.osm_id}` : null };
+}
+
+// ---- opening hours for places found through search (OpenStreetMap ids like N123, W456) ----------
+const OH_KEY = "gtp-oh-v1";
+export async function openingHoursFor(sourceIds) {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(OH_KEY) || "{}"); } catch {}
+  const week = 7 * 86400000, now = Date.now();
+  const want = [...new Set(sourceIds.filter((s) => /^[NWR]\d+$/.test(s || "")))].filter((s) => !(saved[s] && now - saved[s].t < week));
+  if (want.length) {
+    const by = { N: [], W: [], R: [] };
+    for (const s of want.slice(0, 120)) by[s[0]].push(s.slice(1));
+    const q = `[out:json][timeout:20];(${by.N.length ? `node(id:${by.N.join(",")});` : ""}${by.W.length ? `way(id:${by.W.join(",")});` : ""}${by.R.length ? `relation(id:${by.R.join(",")});` : ""});out tags;`;
+    const d = await getJSON("https://overpass-api.de/api/interpreter", { timeout: 25000, init: { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "content-type": "application/x-www-form-urlencoded" } } });
+    const got = new Map((d.elements || []).map((e) => [`${e.type[0].toUpperCase()}${e.id}`, e.tags?.opening_hours || null]));
+    for (const s of want.slice(0, 120)) saved[s] = { h: got.get(s) || null, t: now };
+    try { localStorage.setItem(OH_KEY, JSON.stringify(saved)); } catch {}
+  }
+  return Object.fromEntries(sourceIds.map((s) => [s, saved[s]?.h || null]));
+}
+
+// ---- nearest hospitals (for the emergency card) -----------------------------------------------
+export async function hospitalsNear(lat, lon, radiusM = 15000) {
+  const q = `[out:json][timeout:20];(nwr(around:${radiusM},${lat},${lon})["amenity"="hospital"]["name"];);out center tags 40;`;
+  const d = await getJSON("https://overpass-api.de/api/interpreter", { timeout: 25000, init: { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "content-type": "application/x-www-form-urlencoded" } } });
+  const R = 6371, rad = (x) => (x * Math.PI) / 180;
+  const km = (a, b) => 2 * R * Math.asin(Math.sqrt(Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2));
+  return (d.elements || []).map((e) => {
+    const c = e.center || e; const t = e.tags || {};
+    return { name: t["name:en"] || t.name, lat: c.lat, lon: c.lon, phone: t.phone || t["contact:phone"] || null, emergency: t.emergency === "yes", km: km({ lat, lon }, { lat: c.lat, lon: c.lon }) };
+  }).filter((h) => h.name && h.lat != null).sort((a, b) => (b.emergency - a.emergency) || a.km - b.km).slice(0, 4).sort((a, b) => a.km - b.km);
+}
