@@ -5,6 +5,7 @@ import { dayFor, placeFor, folderFor } from "../public/js/media.js";
 import { DOCS_SCHEMA, readDocs, handleDocs, docsDeleteTrip } from "./docs.js";
 import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
+import { SAMPLE_SCHEMA, makeSample } from "./sample.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
@@ -138,7 +139,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -649,6 +650,12 @@ async function handleApi(request, env) {
     try { body = raw ? JSON.parse(raw) : {}; } catch { return bad("Bad JSON"); }
   }
 
+  // POST /api/admin/sample {when: "now" | "soon"} -> a filled-in test trip for the app's owner
+  if (parts[0] === "admin" && parts[1] === "sample" && method === "POST") {
+    if (!user || !isAdmin(env, user)) return bad("Not found", 404);
+    const r = await makeSample(db, user, memberName, body?.when === "soon" ? "soon" : "now");
+    return r.error ? bad(r.error, 409) : json(r, 201);
+  }
   // Phone notifications: /api/push/key, subscribe, unsubscribe, test
   if (parts[0] === "push") return handlePush({ env, db, parts, method, body, user: authOn ? user : null, json, bad });
 
@@ -739,6 +746,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
       ...extrasDeleteTrip(db, tripId),
       ...docsDeleteTrip(db, tripId),
+      db.prepare("DELETE FROM sample_trips WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM og_images WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media_folders WHERE trip_id = ?").bind(tripId),

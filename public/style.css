@@ -1907,3 +1907,14 @@ html[data-theme="dark"] .wxc-main.wet{background:linear-gradient(135deg,#1a2434,
 .tn-body{margin:6px 0 0;font-size:15.5px;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
 .tn-body a{color:var(--orange)}
 @media (max-width:420px){.plan-switch{overflow-x:auto;scrollbar-width:none;justify-content:flex-start}.plan-switch::-webkit-scrollbar{display:none}.plan-switch button{flex:1 0 auto;padding:8px 9px}}
+
+/* ---- Admin: test trips ---- */
+.adm-test-go{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.adm-test-list{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.adm-test-list li{display:flex;align-items:center;gap:10px;background:var(--soft);border-radius:16px;padding:10px 10px 10px 14px}
+.adm-test-list li>div{flex:1;min-width:0}
+.adm-test-list b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-test-list small{color:var(--mute);font-size:13px}
+.adm-test-list .btn{min-height:38px;padding:0 14px;font-size:14px;background:var(--card)}
+.adm-test-list .adm-del.sure{background:#d9483b;color:#fff}
+@media (max-width:520px){.adm-test-go .btn{flex:1 1 100%}.adm-test-list li{flex-wrap:wrap}.adm-test-list li>div{flex:1 1 100%}.adm-test-list .btn{flex:1}}

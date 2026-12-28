@@ -40,7 +40,7 @@ async function load() {
   } catch { $("adm").innerHTML = `<div class="empty-state"><b>Couldn't load</b>Check your connection and refresh.</div>`; return; }
   const t = d.totals, days = d.days;
   const tile = (n, label, sub) => `<div class="adm-tile"><b>${n ?? 0}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
-  const use = [["Places added", t.places], ["Votes", t.votes], ["Expenses", t.expenses], ["Photos", t.photos], ["Polls", t.polls], ["Packing items", t.packing], ["Reminders", t.reminders], ["Notes on places", t.notes], ["People with notifications on", t.notified], ["Sharing location now", t.sharing_now], ["Trips with a view-only page", t.public_trips]];
+  const use = [["Places added", t.places], ["Votes", t.votes], ["Expenses", t.expenses], ["Photos", t.photos], ["Polls", t.polls], ["Packing items", t.packing], ["Reminders", t.reminders], ["Notes on places", t.notes], ["Trip notes", t.trip_notes], ["People with notifications on", t.notified], ["Sharing location now", t.sharing_now], ["Trips with a view-only page", t.public_trips]];
   $("adm").innerHTML = `
     <h1 class="adm-h">How Roamies is doing</h1>
     <div class="adm-tiles">
@@ -49,6 +49,11 @@ async function load() {
       ${tile(t.active_7d, "Active this week", "signed in in the last 7 days")}
       ${tile(t.trips, "Trips", `${sum(days, "trips")} in the last 30 days`)}
     </div>
+    <section class="adm-card adm-test"><h2>Test trips <span class="adm-n">${d.tests.length}</span></h2>
+      <p class="hint">A real trip, filled with made-up friends, places, votes, a day plan, money, packing, polls, notes and reminders. Only you have it, it never sends notifications, and it isn't counted on this page. Photos and documents start empty.</p>
+      <div class="adm-test-go"><button class="btn orange" data-sample="now">Make one happening now</button><button class="btn ghost" data-sample="soon">Make an upcoming one</button></div>
+      ${d.tests.length ? `<ul class="adm-test-list">${d.tests.map((x) => `<li><div><b>${esc(x.name)}</b><small>Made ${esc(ago(x.created_at))}${x.start_date ? ` · starts ${esc(fmtDay(x.start_date))}` : ""}</small></div><a class="btn ghost" href="/#${esc(x.id)}">Open</a><button class="btn ghost adm-del" data-del="${esc(x.id)}">Delete</button></li>`).join("")}</ul>` : ""}
+    </section>
     <div class="adm-charts">
       <section class="adm-card"><h2>Visitors per day</h2><p class="hint">People who opened the homepage, the app or a shared trip page. Counted without cookies.</p>${bars(days, "visitors", "visitors")}</section>
       <section class="adm-card"><h2>Sign-ups per day</h2><p class="hint">First time someone signed in with Google.</p>${bars(days, "signups", "sign-ups")}</section>
@@ -67,5 +72,29 @@ async function load() {
     g.addEventListener("mouseenter", show); g.addEventListener("click", show); g.addEventListener("mouseleave", () => (tip.hidden = true));
   });
 }
+$("adm").addEventListener("click", async (e) => {
+  const mk = e.target.closest("[data-sample]");
+  if (mk) {
+    if (mk.disabled) return;
+    mk.disabled = true; const label = mk.textContent; mk.textContent = "Making it…";
+    try {
+      const r = await fetch("/api/admin/sample", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ when: mk.dataset.sample }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { alertBox(j.error || "Couldn't make it. Try again."); mk.disabled = false; mk.textContent = label; return; }
+      try { sessionStorage.setItem("gtp-autoplan", j.id); } catch {}
+      location.href = "/#" + j.id;
+    } catch { alertBox("Couldn't make it. Check your connection."); mk.disabled = false; mk.textContent = label; }
+    return;
+  }
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Tap again to delete"; setTimeout(() => { del.classList.remove("sure"); del.textContent = "Delete"; }, 4000); return; }
+    del.disabled = true; del.textContent = "Deleting…";
+    const r = await fetch("/api/trips/" + del.dataset.del, { method: "DELETE" }).catch(() => null);
+    if (!r?.ok) { alertBox("Couldn't delete it. Try again."); del.disabled = false; del.textContent = "Delete"; return; }
+    load();
+  }
+});
+function alertBox(msg) { const t = $("admTip"); t.textContent = msg; t.hidden = false; t.style.left = "50%"; t.style.top = `${scrollY + 80}px`; setTimeout(() => (t.hidden = true), 3500); }
 $("admRefresh").onclick = load;
 load();

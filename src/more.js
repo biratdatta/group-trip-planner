@@ -1,3 +1,4 @@
+import { NOT_SAMPLE } from "./sample.js";
 // View-only trip pages, copying a trip, the admin page and a cookie-free visitor counter.
 export const MORE_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (day TEXT NOT NULL, page TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 0, visitors INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, page))`,
@@ -69,33 +70,35 @@ export async function copyTrip(db, srcId, user, memberName, newId, name) {
 // ---- admin ---------------------------------------------------------------------------
 export const isAdmin = (env, user) => !!user?.email && String(env.ADMIN_EMAILS || "").toLowerCase().split(/[,\s]+/).filter(Boolean).includes(user.email.toLowerCase());
 export async function adminStats(db) {
+  const X = NOT_SAMPLE, XT = "id NOT IN (SELECT trip_id FROM sample_trips)";
   const since = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   const one = async (sql, ...b) => (await db.prepare(sql).bind(...b).first()) || {};
   const all = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
   const totals = await one(`SELECT
-      (SELECT COUNT(*) FROM users) AS people, (SELECT COUNT(*) FROM trips) AS trips, (SELECT COUNT(*) FROM places) AS places,
-      (SELECT COUNT(*) FROM votes) AS votes, (SELECT COUNT(*) FROM expenses) AS expenses, (SELECT COUNT(*) FROM media WHERE status = 'done') AS photos,
-      (SELECT COUNT(*) FROM polls) AS polls, (SELECT COUNT(*) FROM packing) AS packing, (SELECT COUNT(*) FROM reminders) AS reminders,
-      (SELECT COUNT(*) FROM place_comments) AS notes, (SELECT COUNT(DISTINCT user_id) FROM push_subs) AS notified,
+      (SELECT COUNT(*) FROM users) AS people, (SELECT COUNT(*) FROM trips WHERE ${XT}) AS trips, (SELECT COUNT(*) FROM places WHERE ${X}) AS places,
+      (SELECT COUNT(*) FROM votes WHERE ${X}) AS votes, (SELECT COUNT(*) FROM expenses WHERE ${X}) AS expenses, (SELECT COUNT(*) FROM media WHERE status = 'done') AS photos,
+      (SELECT COUNT(*) FROM polls WHERE ${X}) AS polls, (SELECT COUNT(*) FROM packing WHERE ${X}) AS packing, (SELECT COUNT(*) FROM reminders WHERE ${X}) AS reminders,
+      (SELECT COUNT(*) FROM place_comments WHERE ${X}) AS notes, (SELECT COUNT(*) FROM trip_notes WHERE ${X}) AS trip_notes, (SELECT COUNT(DISTINCT user_id) FROM push_subs) AS notified,
       (SELECT COUNT(*) FROM live_locs WHERE until > ?) AS sharing_now, (SELECT COUNT(*) FROM trips WHERE share_token IS NOT NULL) AS public_trips,
       (SELECT COUNT(*) FROM users WHERE last_seen >= ?) AS active_7d`, new Date().toISOString(), new Date(Date.now() - 7 * 86400000).toISOString());
   const signups = await all("SELECT substr(first_seen, 1, 10) AS day, COUNT(*) AS n FROM users WHERE first_seen >= ? GROUP BY day", since);
-  const tripsDaily = await all("SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM trips WHERE created_at >= ? GROUP BY day", since);
+  const tripsDaily = await all(`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM trips WHERE created_at >= ? AND ${XT} GROUP BY day`, since);
   const visits = await all("SELECT day, SUM(visitors) AS visitors, SUM(views) AS views, SUM(CASE WHEN page = 'landing' THEN visitors ELSE 0 END) AS landing FROM hits WHERE day >= ? GROUP BY day", since);
   const people = await all(`SELECT u.name, u.email, u.picture, u.first_seen, u.last_seen, u.sign_ins,
-      (SELECT COUNT(*) FROM members m WHERE m.user_id = u.id) AS trips, (SELECT COUNT(*) FROM trips t WHERE t.owner_id = u.id) AS created
+      (SELECT COUNT(*) FROM members m WHERE m.user_id = u.id AND m.${X}) AS trips, (SELECT COUNT(*) FROM trips t WHERE t.owner_id = u.id AND t.${XT}) AS created
       FROM users u ORDER BY u.last_seen DESC LIMIT 500`);
   const trips = await all(`SELECT t.name, t.destination, t.created_at, t.start_date, t.days, u.name AS creator, u.email AS creator_email,
       (SELECT COUNT(*) FROM members m WHERE m.trip_id = t.id) AS people, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id) AS places,
       (SELECT COUNT(*) FROM media x WHERE x.trip_id = t.id AND x.status = 'done') AS photos, (SELECT COUNT(*) FROM expenses e WHERE e.trip_id = t.id) AS expenses,
-      t.plan_json IS NOT NULL AS planned FROM trips t LEFT JOIN users u ON u.id = t.owner_id ORDER BY t.created_at DESC LIMIT 500`);
+      t.plan_json IS NOT NULL AS planned FROM trips t LEFT JOIN users u ON u.id = t.owner_id WHERE t.${XT} ORDER BY t.created_at DESC LIMIT 500`);
+  const tests = await all("SELECT t.id, t.name, t.start_date, s.created_at FROM sample_trips s JOIN trips t ON t.id = s.trip_id ORDER BY s.created_at DESC");
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
     const v = visits.find((x) => x.day === d) || {};
     days.push({ day: d, visitors: v.visitors || 0, views: v.views || 0, landing: v.landing || 0, signups: signups.find((x) => x.day === d)?.n || 0, trips: tripsDaily.find((x) => x.day === d)?.n || 0 });
   }
-  return { totals, days, people, trips: trips.map((t) => ({ ...t, planned: !!t.planned })) };
+  return { totals, days, people, trips: trips.map((t) => ({ ...t, planned: !!t.planned })), tests };
 }
 
 // ---- weather for the morning note ---------------------------------------------------------

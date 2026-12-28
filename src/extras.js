@@ -2,6 +2,7 @@
 // and live location. Tables are only ever added, never changed.
 import { sendPush, vapidPublic, pushHostOk } from "./push.js";
 import { rainHours, rainText, OUTDOOR } from "./more.js";
+import { sampleIds } from "./sample.js";
 
 export const EXTRA_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS packing (
@@ -290,8 +291,10 @@ export async function runScheduled(env) {
   const now = new Date();
   // 1) reminders that are due (skip any more than 6 hours late, e.g. after an outage)
   const due = (await db.prepare("SELECT r.*, t.name AS trip_name FROM reminders r JOIN trips t ON t.id = r.trip_id WHERE r.sent = 0 AND r.fire_at <= ? LIMIT 100").bind(now.toISOString()).all()).results;
+  const tests = await sampleIds(db); // test trips never send notifications
   for (const r of due) {
     await db.prepare("UPDATE reminders SET sent = 1 WHERE id = ?").bind(r.id).run();
+    if (tests.has(r.trip_id)) continue;
     if (Date.parse(r.fire_at) < now.getTime() - 6 * 3600000) continue;
     await deliver(env, db, await subsForTrip(db, r.trip_id), { title: r.trip_name, body: r.text, url: `/#${r.trip_id}` });
   }
@@ -301,6 +304,7 @@ export async function runScheduled(env) {
       FROM push_subs s JOIN members m ON m.user_id = s.user_id JOIN trips t ON t.id = m.trip_id
       WHERE t.start_date IS NOT NULL AND t.plan_json IS NOT NULL`).all()).results;
   for (const row of rows) {
+    if (tests.has(row.trip_id)) continue;
     const local = new Date(now.getTime() - row.tz_offset * 60000); // tz_offset is the browser's getTimezoneOffset()
     if (local.getUTCHours() !== 8) continue;
     const day = local.toISOString().slice(0, 10);

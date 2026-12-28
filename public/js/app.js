@@ -1738,6 +1738,12 @@ async function openTrip(id) {
   if (LIVE.watch != null) { navigator.geolocation.clearWatch(LIVE.watch); LIVE.watch = null; LIVE.until = null; }
   liveResume();
   if (!S.pushChecked) { S.pushChecked = true; pushRefresh(); }
+  // A test trip just made on the admin page: build its day plan once, like tapping "Make the plan"
+  let auto = null; try { auto = sessionStorage.getItem("gtp-autoplan"); } catch {}
+  if (auto === id) {
+    try { sessionStorage.removeItem("gtp-autoplan"); } catch {}
+    if (!S.data.trip.plan && isOrg()) { try { await buildPlan(); toast("Your test trip is ready, plan included"); } catch { toast("Test trip ready. Make the plan from the Plan tab."); } }
+  }
 }
 async function reload() {
   S.data = await S.store.getTrip(S.tripId);
