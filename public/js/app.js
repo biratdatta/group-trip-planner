@@ -1251,7 +1251,7 @@ function renderMapPanel() {
       <ul class="mp-list">${list.map(({ p, t, d }) => `<li class="${S.mapFocus === p.id ? "on" : ""}" data-mp="${esc(p.id)}">
           <button class="mp-row" data-focus="${esc(p.id)}"><span class="mp-dot ${t.status}"></span><span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes</small></span>
           ${d ? `<span class="mp-dist"><b>${mapKm(d.km)}</b><small>${fmtDur(d.minutes)}</small></span>` : ""}</button>
-          ${S.mapFocus === p.id ? `<div class="mp-acts"><button class="btn ghost sm" data-open="${esc(p.id)}">Details</button>${base ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(base, [p]))}" target="_blank" rel="noopener">Directions</a>` : ""}</div>` : ""}</li>`).join("") || `<li class="mp-empty">No places yet. Add some from Home.</li>`}</ul>
+          ${S.mapFocus === p.id ? `<div class="mp-acts"><button class="btn ghost sm" data-open="${esc(p.id)}">Details</button>${base ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(base, [p]))}" target="_blank" rel="noopener">Directions</a>` : ""}</div>` : ""}</li>`).join("") || `<li class="mp-empty">${allRows.length ? `No places match this filter. <button class="link" data-pfclear>Clear filter</button>` : "No places yet. Add some from Home."}</li>`}</ul>
       <div class="mp-legend"><span><i class="lg in"></i>In</span><span><i class="lg undecided"></i>Undecided</span><span><i class="lg out"></i>Out</span><span><i class="lg base"></i>Stay</span></div>`;
   } else {
     const d = plan.days[view];
@@ -1279,7 +1279,7 @@ function renderMapPanel() {
   panel.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => focusPlaceOnMap(b.dataset.focus)));
   panel.querySelector("[data-sortmenu]")?.addEventListener("click", () => openSortMenu("map"));
   panel.querySelector("[data-filtermenu]")?.addEventListener("click", () => openFilterSheet());
-  panel.querySelector("[data-pfclear]")?.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
+  panel.querySelectorAll("[data-pfclear]").forEach((b) => b.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); }));
   panel.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openPlace(b.dataset.open)));
   panel.querySelector("[data-day-open-map]")?.addEventListener("click", (e) => openDay(+e.currentTarget.dataset.dayOpenMap));
   $("mpToggle").onclick = () => { S.mapCollapsed = !S.mapCollapsed; renderMapPanel(); };
@@ -1433,7 +1433,7 @@ function renderHome() {
   $("homeFilter").classList.toggle("on", !!nf);
   $("filterNote").hidden = !nf;
   $("filterNote").innerHTML = nf ? `Showing ${shown.length} of ${rows.length} · ${esc(pfSummary(pf))} <button class="link" id="pfClearHome">Clear</button>` : "";
-  $("pfClearHome")?.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
+  document.querySelectorAll("#pfClearHome").forEach((b) => b.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); }));
   $("allGrid").innerHTML = shown.length ? shown.map(({ p, t }, i) => `
     <article class="gcard ${t.status}" data-id="${esc(p.id)}" style="--i:${Math.min(i, 12)}">
       <span class="pill ${t.status}">${statusWord(t.status)}</span>
@@ -1443,7 +1443,8 @@ function renderHome() {
       <div class="small">${esc(CATEGORIES[p.category])}</div>
       <div class="small">${I.people}${t.yes} yes · ${t.no} no</div>
       <button class="show" data-open="${esc(p.id)}">Show details</button>
-    </article>`).join("") : `<div class="empty-state">${places.length ? "No places match." : "Places your group adds show here."}</div>`;
+    </article>`).join("") : `<div class="empty-state">${places.length ? (pfCount(pf) ? `<b>No places match this filter</b><button class="link" data-pfclear2>Clear filter</button>` : "No places match.") : "Places your group adds show here."}</div>`;
+  $("allGrid").querySelector("[data-pfclear2]")?.addEventListener("click", (e) => { e.stopPropagation(); pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
 }
 
 async function castVote(placeId, value) {

@@ -1771,3 +1771,4 @@ html[data-theme="dark"] .landing{--c-257a43:#257a43;--c-2b5566:#2b5566;--c-2c4a4
 .fdot.in{background:var(--yes)}.fdot.undecided{background:var(--undec)}.fdot.out{background:var(--no)}
 .fs-foot{position:sticky;bottom:-26px;background:var(--card);padding:16px 0 4px;margin-top:10px}
 .fs-foot .btn{width:100%}
+#planDocs .empty-state{margin-top:16px}
