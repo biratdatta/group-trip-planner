@@ -2,6 +2,7 @@
 import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
 import { authUrl, exchangeCode, accessToken, seal, ensureFolder, startUpload, fileInfo, trashFile, fetchMedia, fetchThumb } from "./drive.js";
 import { dayFor, placeFor, folderFor } from "../public/js/media.js";
+import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
@@ -136,7 +137,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -378,6 +379,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       myRole,
       organizer: trip.owner_id ? (organizer?.name || null) : null,
       shareToken: canRun ? (trip.share_token || null) : undefined,
+      ogHash: (await db.prepare("SELECT hash FROM og_images WHERE trip_id = ?").bind(id).first().catch(() => null))?.hash || null,
     },
     places: places.results,
     votes: votes.results,
@@ -551,6 +553,8 @@ async function handleApi(request, env) {
     if (!authOn) return json({ auth: false, user: null });
     return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture, admin: isAdmin(env, user) } }) : bad("Sign in first", 401);
   }
+  // GET /api/og/<trip>.jpg, /api/og/v/<link>.jpg -> link preview picture (no sign-in: chat apps fetch it)
+  if (parts[0] === "og" && method === "GET") return serveOg(db, url, parts);
   // POST /api/hit {p: "landing" | "app" | "view"} -> visitor counter (no cookies, no sign-in needed)
   if (parts[0] === "hit" && method === "POST") {
     if (await allowed(env.WRITE_LIMITER, "hit:" + (request.headers.get("cf-connecting-ip") || "local"))) await recordHit(db, env, request, await request.json().catch(() => ({})));
@@ -633,7 +637,7 @@ async function handleApi(request, env) {
   }
 
   let body = {};
-  const isReceipt = parts[0] === "trips" && parts[2] === "expenses" && parts[4] === "receipt";
+  const isReceipt = (parts[0] === "trips" && parts[2] === "expenses" && parts[4] === "receipt") || (parts[0] === "trips" && parts[2] === "og");
   if ((method === "POST" || method === "PUT") && !isReceipt) {
     const raw = await request.text();
     if (raw.length > 500_000) return bad("Too large", 413);
@@ -729,6 +733,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
       ...extrasDeleteTrip(db, tripId),
+      db.prepare("DELETE FROM og_images WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media_folders WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(tripId),
@@ -846,6 +851,12 @@ async function handleApi(request, env) {
     return bad("Not found", 404);
   }
 
+  // PUT /api/trips/:id/og?h= (JPEG) -> the trip's link preview picture, drawn by the app
+  if (parts[2] === "og" && method === "PUT") {
+    if (!me) return bad("Join the trip first");
+    const r = await saveOg(db, tripId, request, url);
+    return r.ok ? json({ ok: true }) : bad(r.error, r.status);
+  }
   // PUT /api/trips/:id/public {on} -> organizer turns the view-only link on or off
   if (parts[2] === "public" && method === "PUT") {
     if (!isOrganizer) return organizerOnly();
@@ -1230,8 +1241,11 @@ export default {
         return bad("Something went wrong on the server", 500);
       }
     }
-    // /v/<link> -> the view-only trip page (the page reads the link from the address)
-    if (url.pathname.startsWith("/v/")) return env.ASSETS.fetch(new Request(new URL("/view", url), { headers: request.headers }));
+    // /t/<trip> (invite link, opens the app) and /v/<link> (view-only page), with the trip's link preview
+    if (/^\/(t|v)\/[a-z0-9]+\/?$/.test(url.pathname)) {
+      try { return await servePage(env, request, url, { ensureSchema, allowed }); }
+      catch (err) { console.error(err); return env.ASSETS.fetch(new Request(new URL(url.pathname.startsWith("/v/") ? "/view" : "/", url), { headers: request.headers })); }
+    }
     return env.ASSETS.fetch(request);
   },
   // Every 5 minutes (see "triggers" in wrangler.jsonc): send due reminders and the morning note

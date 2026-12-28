@@ -1,5 +1,6 @@
 import { pickStore } from "./store.js";
 import { readExif, readVideoMeta, groupMedia } from "./media.js";
+import { drawOgCard } from "./ogcard.js";
 import { SAMPLE_CATALOG, SAMPLE_TRIP } from "./sample.js";
 import {
   CATEGORIES, searchPlaces, routeThrough, travelMatrix, photosNear, ideasNear, ideasInArea,
@@ -495,6 +496,33 @@ function liveFocusFriends() {
   if (!LIVE.list.length || !bigMap) return;
   const b = L.latLngBounds(LIVE.list.map((l) => [l.lat, l.lon]));
   bigMap.fitBounds(b.pad(0.4), { maxZoom: 16 });
+}
+
+// ---- the trip's link-preview picture: drawn here when the trip changes, kept on the server for chat apps ----
+const OG_V = "1";
+function ogHash() {
+  const t = S.data.trip;
+  return (hashStr([OG_V, t.name, t.destination, t.startDate || "", t.days, S.data.members.length].join("|")) >>> 0).toString(36).padStart(6, "0");
+}
+async function refreshOg() {
+  if (S.store?.demo || !S.data || !navigator.onLine) return;
+  const h = ogHash(), id = S.tripId;
+  if (S.data.trip.ogHash === h || S.ogBusy === h) return;
+  S.ogBusy = h;
+  try {
+    const t = S.data.trip, ms = S.data.members;
+    const cats = {}; for (const p of S.data.places) if (p.category && p.category !== "stay") cats[p.category] = (cats[p.category] || 0) + 1;
+    const top = Object.entries(cats).sort((a, b) => b[1] - a[1])[0]?.[0] || "beach";
+    const canvas = await drawOgCard({
+      pill: "You're invited", title: t.name, line: [t.destination, tripDates()].filter(Boolean).join(" · "),
+      people: ms.map((m) => m.name), peopleText: ms.length > 1 ? `${ms.length} friends planning` : "Planning now",
+      category: top, seed: t.id, sceneName: t.destination,
+    });
+    const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.86));
+    if (!blob || id !== S.tripId) return;
+    const r = await fetch(`/api/trips/${id}/og?h=${h}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: blob });
+    if (r.ok && S.data?.trip && id === S.tripId) S.data.trip.ogHash = h;
+  } catch {} finally { if (S.ogBusy === h) S.ogBusy = null; }
 }
 
 // ---- visitor counter (no cookies): one count per page type per load ----
@@ -1151,6 +1179,7 @@ function render() {
   renderGroup();
   renderNotifCard($("notifCardYou"));
   renderShareCard(); renderCopyCard(); renderThemeCard(); renderAdminCard();
+  clearTimeout(S.ogT); S.ogT = setTimeout(refreshOg, 2500);
   wirePeople();
   renderMoney();
   renderSettings();
@@ -2531,7 +2560,8 @@ function exportCsv() {
 }
 
 // ---- people & settings ----------------------------------------------------------------------------
-function shareUrl() { return `${location.origin}${location.pathname}#${S.tripId}`; }
+// Invite links look like /t/<trip> so chat apps can show the trip's name and picture in the preview
+function shareUrl() { return `${location.origin}/t/${S.tripId}`; }
 function renderGroup() {
   const { trip, members, places, votes } = S.data;
   $("shareLink").value = shareUrl();
@@ -2729,7 +2759,7 @@ function wireHome() {
   $("joinForm").onsubmit = (e) => {
     e.preventDefault();
     const v = $("jCode").value.trim();
-    const code = (v.match(/#([a-z0-9]{6,12})\b/) || v.match(/^([a-z0-9]{6,12})$/i) || [])[1];
+    const code = (v.match(/(?:#|\/t\/)([a-z0-9]{6,12})\b/i) || v.match(/^([a-z0-9]{6,12})$/i) || [])[1];
     if (!code) return toast("Paste the whole link or the 8-letter code");
     S.tab = "home";
     location.hash = code.toLowerCase();
@@ -2992,6 +3022,9 @@ async function signOut() {
 }
 
 function route() {
+  // /t/<trip> (invite link) -> the app at #<trip>
+  const tp = location.pathname.match(/^\/t\/([a-z0-9]{6,12})\/?$/i);
+  if (tp) history.replaceState(null, "", "/" + location.search + "#" + tp[1].toLowerCase());
   const id = location.hash.replace(/^#/, "").toLowerCase();
   // The public page: signed-out visitors, or anyone at #about.
   if (id === "about" || (authOn() && !S.user)) { hit("landing"); return showSignIn(); }
