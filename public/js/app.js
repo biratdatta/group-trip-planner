@@ -172,33 +172,51 @@ function renderQueue() {
   $("phQueue").hidden = !q.length;
   $("phQueue").innerHTML = q.map((u) => `<div class="ph-q ${u.state}"><span class="ph-qname">${esc(u.file.name)}</span><span class="ph-qbar"><i style="width:${Math.round(u.pct * 100)}%"></i></span><span class="ph-qstate">${u.state === "done" ? "Uploaded" : u.state === "error" ? esc(u.error) : u.state === "wait" ? "Waiting" : Math.round(u.pct * 100) + "%"}</span></div>`).join("");
 }
+const PHI = {
+  group: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3.2 2.5-5.3 5.5-5.3s5.5 2.1 5.5 5.3"/><path d="M15.5 6a3 3 0 0 1 0 5.6M17.5 14.4c1.8.6 3 2.4 3 5.1"/></svg>',
+  me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c0-3.8 3.1-6.3 7-6.3s7 2.5 7 6.3"/></svg>',
+  swap: '<svg viewBox="0 0 24 24"><path d="M5 8.5h13M14.5 5l3.5 3.5-3.5 3.5M19 15.5H6M9.5 12L6 15.5 9.5 19"/></svg>',
+  unlink: '<svg viewBox="0 0 24 24"><path d="M10 13.8a4 4 0 0 0 5.7.2l2.6-2.6a4 4 0 0 0-5.7-5.7l-.9.9M14 10.2a4 4 0 0 0-5.7-.2l-2.6 2.6a4 4 0 0 0 5.7 5.7l.9-.9M4 4l16 16"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+};
 function phChangeDialog() {
   const { trip, me, dest } = PH.data.drive;
   const org = isOrg();
+  const card = ({ key, icon, title, email, on, connectHref, empty, acts }) => `
+    <div class="ph-dest${on ? " on" : ""}${email ? "" : " off"}">
+      <button class="ph-pick" data-dest="${key}" ${!email && !connectHref ? "disabled" : ""} aria-pressed="${on}">
+        <span class="ph-dico">${icon}</span>
+        <span class="ph-dtext"><b>${title}</b><span>${email ? esc(email) : empty}</span></span>
+        ${email ? `<span class="ph-radio" aria-hidden="true"></span>` : connectHref ? `<span class="ph-connect">${PHI.plus}Connect</span>` : ""}
+      </button>
+      ${email && acts ? `<div class="ph-acts">${acts}</div>` : ""}
+    </div>`;
+  const act = (id, icon, label, href, danger) => href
+    ? `<a class="ph-act" href="${href}">${icon}<span>${label}</span></a>`
+    : `<button class="ph-act${danger ? " danger" : ""}" id="${id}">${icon}<span>${label}</span></button>`;
+  const tripConnect = `/api/drive/connect?trip=${S.tripId}&kind=trip`, meConnect = `/api/drive/connect?trip=${S.tripId}&kind=user`;
   dialog(`<h2 class="h2">Where your uploads go</h2>
-    <p class="hint">Photos you've already uploaded stay where they are. This only changes new uploads.</p>
+    <p class="hint">Only changes new uploads. Photos already added stay where they are.</p>
     <div class="ph-dests">
-      <button class="ph-dest${dest === "trip" ? " on" : ""}" data-dest="trip" ${trip ? "" : "disabled"}><b>The trip's Drive</b><span>${trip ? esc(trip.email) : "Not connected yet"}</span></button>
-      <button class="ph-dest${dest === "me" ? " on" : ""}" data-dest="me"><b>My own Drive</b><span>${me ? esc(me.email) : "Connect a Google account of yours"}</span></button>
-    </div>
-    <div class="ph-links">
-      ${me ? `<a class="link" href="/api/drive/connect?trip=${S.tripId}&kind=user">Use a different account for my Drive</a><button class="link" id="phForgetMe">Disconnect my Drive</button>` : ""}
-      ${org ? `<a class="link" href="/api/drive/connect?trip=${S.tripId}&kind=trip">${trip ? "Switch the trip's Drive to another account" : "Connect the trip's Drive"}</a>${trip ? `<button class="link danger" id="phForgetTrip">Disconnect the trip's Drive</button>` : ""}` : ""}
+      ${card({ key: "trip", icon: PHI.group, title: "The trip's Drive", email: trip?.email, on: dest === "trip", connectHref: !trip && org ? tripConnect : null, empty: org ? "Not connected yet" : "An organizer hasn't connected one yet",
+        acts: org ? act("", PHI.swap, "Switch account", tripConnect) + act("phForgetTrip", PHI.unlink, "Disconnect", null, true) : "" })}
+      ${card({ key: "me", icon: PHI.me, title: "My own Drive", email: me?.email, on: dest === "me", connectHref: me ? null : meConnect, empty: "Any Google account of yours",
+        acts: act("", PHI.swap, "Switch account", meConnect) + act("phForgetMe", PHI.unlink, "Disconnect", null, true) })}
     </div>
     <div class="dlg-actions"><button class="btn ghost" id="phClose">Done</button></div>`, (close) => {
     $("phClose").onclick = close;
-    document.querySelectorAll(".ph-dest").forEach((b) => (b.onclick = async () => {
-      if (b.dataset.dest === "me" && !me) { location.href = `/api/drive/connect?trip=${S.tripId}&kind=user`; return; }
-      await busy(b, async () => { await S.store.setMediaDest(S.tripId, b.dataset.dest); close(); await loadPhotos(true); toast(b.dataset.dest === "me" ? "New uploads go to your own Drive" : "New uploads go to the trip's Drive"); });
+    document.querySelectorAll(".ph-pick").forEach((b) => (b.onclick = async () => {
+      const d = b.dataset.dest;
+      if (d === "me" && !me) { location.href = meConnect; return; }
+      if (d === "trip" && !trip) { if (org) location.href = tripConnect; return; }
+      if (d === dest) return;
+      await busy(b, async () => { await S.store.setMediaDest(S.tripId, d); close(); await loadPhotos(true); toast(d === "me" ? "New uploads go to your own Drive" : "New uploads go to the trip's Drive"); });
     }));
-    const fm = $("phForgetMe"); if (fm) fm.onclick = () => busy(fm, async () => { await S.store.disconnectMyDrive(); close(); await loadPhotos(true); toast("Your Drive is disconnected. Files you uploaded stay in it."); });
-    const ft = $("phForgetTrip"); if (ft) ft.onclick = () => busy(ft, async () => {
-      if (!confirmInline(ft, "Tap again to disconnect")) return;
-      await S.store.disconnectTripDrive(S.tripId); close(); await reload(); await loadPhotos(true); toast("The trip's Drive is disconnected. The files stay in it.");
-    });
+    const fm = $("phForgetMe"); if (fm) fm.onclick = () => { if (!confirmInline(fm, "Tap again")) return; busy(fm, async () => { await S.store.disconnectMyDrive(); close(); await loadPhotos(true); toast("Your Drive is disconnected. Files you uploaded stay in it."); }); };
+    const ft = $("phForgetTrip"); if (ft) ft.onclick = () => { if (!confirmInline(ft, "Tap again")) return; busy(ft, async () => { await S.store.disconnectTripDrive(S.tripId); close(); await reload(); await loadPhotos(true); toast("The trip's Drive is disconnected. The files stay in it."); }); };
   });
 }
-function confirmInline(btn, msg) { if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.dataset.label = btn.textContent; btn.textContent = msg; setTimeout(() => { delete btn.dataset.armed; btn.textContent = btn.dataset.label; }, 4000); return false; }
+function confirmInline(btn, msg) { const t = btn.querySelector("span") || btn; if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.dataset.label = t.textContent; t.textContent = msg; btn.classList.add("armed"); setTimeout(() => { delete btn.dataset.armed; t.textContent = btn.dataset.label; btn.classList.remove("armed"); }, 4000); return false; }
 async function readSlice(file, start, end) { return file.slice(Math.max(0, start), end).arrayBuffer(); }
 async function phMeta(file) {
   const meta = { name: file.name, mime: file.type || (/\.(mov|mp4|m4v)$/i.test(file.name) ? "video/mp4" : "image/jpeg"), size: file.size, taken: null, lat: null, lon: null };
