@@ -47,6 +47,9 @@ export class RemoteStore {
   deletePoll(id, pid) { return call("DELETE", `trips/${id}/polls/${pid}`); }
   addComment(id, placeId, text) { return call("POST", `trips/${id}/comments`, { placeId, text }); }
   deleteComment(id, cid) { return call("DELETE", `trips/${id}/comments/${cid}`); }
+  addNote(id, text) { return call("POST", `trips/${id}/notes`, { text }); }
+  updateNote(id, nid, patch) { return call("PUT", `trips/${id}/notes/${nid}`, patch); }
+  deleteNote(id, nid) { return call("DELETE", `trips/${id}/notes/${nid}`); }
   addReminder(id, text, fireAt) { return call("POST", `trips/${id}/reminders`, { text, fireAt }); }
   deleteReminder(id, rid) { return call("DELETE", `trips/${id}/reminders/${rid}`); }
   shareLocation(id, loc) { return call("PUT", `trips/${id}/location`, loc); }
@@ -137,7 +140,7 @@ export class DemoStore {
     out.trip.isOrganizer = true;
     out.trip.isOwner = true;
     out.trip.myRole = "owner";
-    out.visits ||= []; out.docs ||= []; out.packing ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
+    out.visits ||= []; out.docs ||= []; out.packing ||= []; out.notes ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
     out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
@@ -158,6 +161,9 @@ export class DemoStore {
   deletePoll(id, pid) { return this._with(id, (t) => { t.polls = (t.polls || []).filter((x) => x.id !== pid); }); }
   addComment(id, placeId, text, name) { return this._with(id, (t) => { (t.comments ||= []).push({ id: rid(8), place_id: placeId, member: name, text, created_at: new Date().toISOString() }); }); }
   deleteComment(id, cid) { return this._with(id, (t) => { t.comments = (t.comments || []).filter((x) => x.id !== cid); }); }
+  addNote(id, text, name) { return this._with(id, (t) => { (t.notes ||= []).unshift({ id: rid(8), member: name, text, pinned: false, created_at: new Date().toISOString() }); }); }
+  updateNote(id, nid, patch) { return this._with(id, (t) => { const n = (t.notes || []).find((x) => x.id === nid); if (!n) return; if (typeof patch.text === "string") { n.text = patch.text; n.updated_at = new Date().toISOString(); } if (typeof patch.pinned === "boolean") n.pinned = patch.pinned; t.notes.sort((a, b) => (b.pinned - a.pinned) || b.created_at.localeCompare(a.created_at)); }); }
+  deleteNote(id, nid) { return this._with(id, (t) => { t.notes = (t.notes || []).filter((x) => x.id !== nid); }); }
   addReminder(id, text, fireAt, name) { return this._with(id, (t) => { (t.reminders ||= []).push({ id: rid(8), text, fire_at: fireAt, created_by: name, sent: false }); t.reminders.sort((a, b) => a.fire_at.localeCompare(b.fire_at)); }); }
   deleteReminder(id, rid2) { return this._with(id, (t) => { t.reminders = (t.reminders || []).filter((x) => x.id !== rid2); }); }
   async shareLocation(id, loc, name) { this._loc = { member: name, lat: loc.lat, lon: loc.lon, acc: loc.acc, updated_at: new Date().toISOString(), until: loc.minutes ? new Date(Date.now() + loc.minutes * 60000).toISOString() : this._loc?.until }; return { ok: true, until: this._loc.until }; }

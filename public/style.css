@@ -1886,3 +1886,24 @@ html[data-theme="dark"] .wxc-main.wet{background:linear-gradient(135deg,#1a2434,
 .poll-pill{display:inline-flex;align-items:center;gap:7px;border:0;background:var(--soft);color:var(--ink);font:inherit;font-weight:600;font-size:14px;border-radius:999px;padding:9px 14px 9px 12px;cursor:pointer}
 .poll-pill svg{width:18px;height:18px;fill:none;stroke:var(--orange);stroke-width:2;stroke-linecap:round}
 @media (hover:hover){.poll-pill:hover{background:var(--c-ecece8,#ecece8)}}
+
+/* ---- Trip notes ---- */
+#planNotes{max-width:820px}
+#planNotes .empty-state{margin-top:16px}
+.tn-form{margin-top:14px;display:flex;flex-direction:column;gap:10px}
+.tn-text{width:100%;border:0;border-radius:18px;background:var(--card);color:var(--ink);font:inherit;font-size:15.5px;padding:14px 16px;resize:vertical;min-height:84px;line-height:1.45}
+.tn-text:focus{outline:2px solid var(--orange);outline-offset:0}
+.tn-row{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}
+.tn-ideas{margin-top:0;flex:1}
+.tn-row .btn{flex:none}
+.tn-list{list-style:none;margin:18px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.tn{background:var(--soft);border-radius:18px;padding:12px 10px 12px 14px}
+.tn.pinned{background:var(--c-fff4ec,#fff4ec);box-shadow:inset 0 0 0 1.5px #e8772e44}
+.tn-head{display:flex;align-items:center;gap:8px}
+.tn-head b{font-size:14.5px}
+.tn-head small{color:var(--mute);font-size:12.5px}
+.tn-head .xmenu{margin-left:auto}
+.tn-pin{font-size:12px;font-weight:700;color:var(--orange);white-space:nowrap}
+.tn-body{margin:6px 0 0;font-size:15.5px;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
+.tn-body a{color:var(--orange)}
+@media (max-width:420px){.plan-switch{overflow-x:auto;scrollbar-width:none;justify-content:flex-start}.plan-switch::-webkit-scrollbar{display:none}.plan-switch button{flex:1 0 auto;padding:8px 9px}}

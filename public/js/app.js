@@ -134,6 +134,8 @@ function setPlanPart(part) {
   $("planPacking").hidden = part !== "packing";
   $("planReminders").hidden = part !== "reminders";
   $("planDocs").hidden = part !== "docs";
+  $("planNotes").hidden = part !== "notes";
+  if (part === "notes") renderTripNotes();
   if (part === "packing") renderPacking();
   if (part === "reminders") renderReminders();
   if (part === "docs") renderDocs();
@@ -141,7 +143,7 @@ function setPlanPart(part) {
 function renderPlanParts() {
   const pk = S.data.packing || [], rm = (S.data.reminders || []).filter((r) => !r.sent);
   const unclaimed = pk.filter((x) => !x.claimed_by).length;
-  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button><button data-part="docs">Docs${(S.data.docs || []).length ? `<i class="pill-n">${S.data.docs.length}</i>` : ""}</button>`;
+  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="notes">Notes${(S.data.notes || []).length ? `<i class="pill-n">${S.data.notes.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button><button data-part="docs">Docs${(S.data.docs || []).length ? `<i class="pill-n">${S.data.docs.length}</i>` : ""}</button>`;
   setPlanPart(S.planPart);
 }
 
@@ -532,6 +534,49 @@ function replanFromHere() {
     <div class="dlg-actions"><button class="btn ghost" id="rpCancel">Cancel</button><button class="btn orange" id="rpGo">Use this order</button></div>`, (close) => {
     $("rpCancel").onclick = close;
     $("rpGo").onclick = () => { close(); plan.days[di].items = all; savePlan(plan, "Today now starts from where you are"); };
+  });
+}
+
+// ---- Trip notes: a shared board for anything the group should know ----
+const NOTE_IDEAS = [["Wi-Fi", "Wi-Fi password: "], ["Meeting point", "Meeting point: "], ["Emergency contacts", "Emergency contacts: "], ["Buy there", "Things to buy there: "], ["House rules", "House rules: "]];
+const linkify = (escaped) => escaped.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => `<a href="${u}" target="_blank" rel="noopener nofollow">${u.length > 48 ? u.slice(0, 45) + "…" : u}</a>`);
+function renderTripNotes() {
+  const notes = S.data.notes || [];
+  const draft = $("tnText")?.value || "";
+  $("planNotes").innerHTML = `
+    <div class="card-soft pk-head">
+      <div class="pk-top"><span class="x-ico">${DOC_ICON.other}</span><div class="grow"><h2 class="h2">Trip notes</h2><p class="hint">Anything the group should know: the villa's Wi-Fi, where to meet, who to call. Everyone in the trip can read and add.</p></div></div>
+      <form id="tnForm" class="tn-form" autocomplete="off"><textarea id="tnText" class="tn-text" rows="3" maxlength="1000" placeholder="Write a note for the group">${esc(draft)}</textarea>
+        <div class="tn-row"><div class="pk-ideas tn-ideas">${NOTE_IDEAS.map(([k, v]) => `<button type="button" class="chip xs" data-tnidea="${esc(v)}">+ ${esc(k)}</button>`).join("")}</div><button class="btn orange" type="submit">Post</button></div></form>
+    </div>
+    ${notes.length ? `<ul class="tn-list">${notes.map((n) => `<li class="tn${n.pinned ? " pinned" : ""}" data-tn="${esc(n.id)}">
+        <div class="tn-head">${avatar(n.member, "xs")}<b>${esc(n.member)}${n.member === S.me ? " (you)" : ""}</b><small>${esc(ago(n.created_at))}${n.updated_at ? " · edited" : ""}</small>${n.pinned ? `<span class="tn-pin">📌 Pinned</span>` : ""}${dots(n.id, 'data-kind="note"')}</div>
+        <p class="tn-body">${linkify(esc(n.text)).replace(/\n/g, "<br>")}</p></li>`).join("")}</ul>`
+      : `<div class="empty-state slim"><b>No notes yet</b>Start with the Wi-Fi password or where everyone meets.</div>`}`;
+}
+function wireTripNotes() {
+  const box = $("planNotes");
+  box.addEventListener("submit", (e) => {
+    if (e.target.id !== "tnForm") return;
+    e.preventDefault();
+    const t = $("tnText").value.trim(); if (!t) return toast("Write something first");
+    busy(e.target.querySelector("[type=submit]"), async () => { await S.store.addNote(S.tripId, t, S.me); $("tnText").value = ""; await reload(); toast("Note posted"); });
+  });
+  box.addEventListener("click", async (e) => {
+    const idea = e.target.closest("[data-tnidea]");
+    if (idea) { const ta = $("tnText"); ta.value = idea.dataset.tnidea + (ta.value ? "\n" + ta.value : ""); ta.focus(); ta.setSelectionRange(idea.dataset.tnidea.length, idea.dataset.tnidea.length); return; }
+    if (!e.target.closest("[data-menu]")) return;
+    const n = (S.data.notes || []).find((x) => x.id === e.target.closest("[data-tn]")?.dataset.tn); if (!n) return;
+    const mineN = n.member === S.me;
+    const opts = [["copy", "Copy text"], ...(mineN ? [["edit", "Edit"]] : []), ...(isOrg() ? [[n.pinned ? "unpin" : "pin", n.pinned ? "Unpin" : "Pin to the top"]] : []), ...(mineN || isOrg() ? [["del", "Delete", true]] : [])];
+    const pick = await menuBox("Note", opts);
+    if (pick === "copy") { try { await navigator.clipboard.writeText(n.text); toast("Copied"); } catch { toast("Couldn't copy"); } }
+    if (pick === "pin" || pick === "unpin") busy(null, async () => { await S.store.updateNote(S.tripId, n.id, { pinned: pick === "pin" }); await reload(); });
+    if (pick === "del") busy(null, async () => { await S.store.deleteNote(S.tripId, n.id); await reload(); toast("Note deleted"); });
+    if (pick === "edit") dialog(`<h2 class="h2">Edit note</h2><form id="tnEdit" autocomplete="off"><textarea id="tnEditText" class="tn-text" rows="5" maxlength="1000">${esc(n.text)}</textarea><div class="dlg-actions"><button type="button" class="btn ghost" id="tnCancel">Cancel</button><button class="btn orange" type="submit">Save</button></div></form>`, (close) => {
+      $("tnCancel").onclick = close;
+      $("tnEdit").onsubmit = (ev) => { ev.preventDefault(); const t = $("tnEditText").value.trim(); if (!t) return toast("Write something first"); busy(ev.target.querySelector("[type=submit]"), async () => { await S.store.updateNote(S.tripId, n.id, { text: t }, S.me); close(); await reload(); toast("Saved"); }); };
+    });
   });
 }
 
@@ -3404,7 +3449,7 @@ function crewHtml() {
   return `<span class="crew-faces">${ms.slice(0, 4).map((m) => avatar(m.name, "xs")).join("")}</span><span>${ms.length} ${ms.length === 1 ? "person" : "people"}</span><span class="crew-go">Invite</span>`;
 }
 function wireTrip() {
-  wirePacking(); wireReminders(); wirePolls(); wireDocs();
+  wirePacking(); wireReminders(); wirePolls(); wireDocs(); wireTripNotes();
   // Poll button next to People: opens the polls if there are open ones, otherwise asks a new question
   $("pollQuick").onclick = () => { const open = (S.data.polls || []).some((p) => !p.closed); if (open) $("pollsBox").scrollIntoView({ behavior: "smooth", block: "start" }); else pollDialog(); };
   $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };

@@ -18,6 +18,10 @@ export const EXTRA_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS place_comments (
      id TEXT PRIMARY KEY, trip_id TEXT NOT NULL, place_id TEXT NOT NULL, member TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS comments_trip ON place_comments(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS trip_notes (
+     id TEXT PRIMARY KEY, trip_id TEXT NOT NULL, member TEXT NOT NULL, text TEXT NOT NULL,
+     pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS notes_trip ON trip_notes(trip_id)`,
   `CREATE TABLE IF NOT EXISTS reminders (
      id TEXT PRIMARY KEY, trip_id TEXT NOT NULL, text TEXT NOT NULL, fire_at TEXT NOT NULL,
      created_by TEXT, created_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)`,
@@ -32,18 +36,19 @@ export const EXTRA_SCHEMA = [
      updated_at TEXT NOT NULL, until TEXT NOT NULL, PRIMARY KEY (trip_id, member))`,
 ];
 // Removed together with the trip (files in Drive and phones' settings stay as they are).
-export const extrasDeleteTrip = (db, tripId) => ["packing", "polls", "poll_votes", "place_comments", "reminders", "live_locs", "digest_sent"]
+export const extrasDeleteTrip = (db, tripId) => ["packing", "polls", "poll_votes", "place_comments", "trip_notes", "reminders", "live_locs", "digest_sent"]
   .map((t) => db.prepare(`DELETE FROM ${t} WHERE trip_id = ?`).bind(tripId));
 export const extrasDeletePlace = (db, tripId, placeId) => [db.prepare("DELETE FROM place_comments WHERE trip_id = ? AND place_id = ?").bind(tripId, placeId)];
 
 export async function readExtras(db, tripId) {
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
-  const [packing, polls, votes, comments, reminders] = await db.batch([
+  const [packing, polls, votes, comments, reminders, notes] = await db.batch([
     db.prepare("SELECT id, text, claimed_by, done, added_by, created_at FROM packing WHERE trip_id = ? ORDER BY created_at").bind(tripId),
     db.prepare("SELECT id, question, options_json, closes_at, closed, created_by, created_at FROM polls WHERE trip_id = ? ORDER BY created_at DESC LIMIT 50").bind(tripId),
     db.prepare("SELECT poll_id, member, choice FROM poll_votes WHERE trip_id = ?").bind(tripId),
     db.prepare("SELECT id, place_id, member, text, created_at FROM place_comments WHERE trip_id = ? ORDER BY created_at LIMIT 2000").bind(tripId),
     db.prepare("SELECT id, text, fire_at, created_by, sent FROM reminders WHERE trip_id = ? AND (sent = 0 OR fire_at > ?) ORDER BY fire_at").bind(tripId, weekAgo),
+    db.prepare("SELECT id, member, text, pinned, created_at, updated_at FROM trip_notes WHERE trip_id = ? ORDER BY pinned DESC, created_at DESC LIMIT 500").bind(tripId),
   ]);
   const now = new Date().toISOString();
   return {
@@ -51,6 +56,7 @@ export async function readExtras(db, tripId) {
     polls: polls.results.map(({ options_json, closed, ...p }) => ({ ...p, options: JSON.parse(options_json), closed: !!closed || (!!p.closes_at && p.closes_at <= now), votes: votes.results.filter((v) => v.poll_id === p.id).map(({ member, choice }) => ({ member, choice })) })),
     comments: comments.results,
     reminders: reminders.results.map((r) => ({ ...r, sent: !!r.sent })),
+    notes: notes.results.map((n) => ({ ...n, pinned: !!n.pinned })),
   };
 }
 
@@ -89,7 +95,7 @@ export async function handlePush({ env, db, parts, method, body, user, json, bad
 export async function handleTripExtras(c) {
   const { db, parts, method, body, tripId, me, isOrganizer, json, bad, bump, env, tripName } = c;
   const area = parts[2];
-  if (!["packing", "polls", "comments", "reminders", "location", "locations"].includes(area)) return null;
+  if (!["packing", "polls", "comments", "notes", "reminders", "location", "locations"].includes(area)) return null;
   const who = me || clean(body.name, 40);
   const now = new Date().toISOString();
   const sub = parts[3] ? clean(decodeURIComponent(parts[3]), 20) : null;
@@ -178,6 +184,37 @@ export async function handleTripExtras(c) {
       if (!row) return bad("Not found", 404);
       if (!mine(row, "member") && !isOrganizer) return bad("Only whoever wrote it or an organizer can delete it", 403);
       await db.batch([db.prepare("DELETE FROM place_comments WHERE id = ?").bind(row.id), bump(db, tripId)]);
+      return json({ ok: true });
+    }
+  }
+
+  // Trip notes: a shared board. Anyone posts; whoever wrote it edits; organizers pin or remove.
+  if (area === "notes") {
+    if (method === "POST" && !sub) {
+      const t = typeof body.text === "string" ? body.text.replace(/\r/g, "").trim().slice(0, 1000) : "";
+      if (!t) return bad("Write something first");
+      const n = await db.prepare("SELECT COUNT(*) AS n FROM trip_notes WHERE trip_id = ?").bind(tripId).first();
+      if ((n?.n || 0) >= 500) return bad("This trip has lots of notes. Delete some first.");
+      const id = rid();
+      await db.batch([db.prepare("INSERT INTO trip_notes (id, trip_id, member, text, pinned, created_at) VALUES (?, ?, ?, ?, 0, ?)").bind(id, tripId, who, t, now), bump(db, tripId)]);
+      return json({ id }, 201);
+    }
+    const row = sub && await db.prepare("SELECT * FROM trip_notes WHERE id = ? AND trip_id = ?").bind(sub, tripId).first();
+    if (!row) return bad("Not found", 404);
+    if (method === "PUT") {
+      let text = row.text, pinned = row.pinned;
+      if (typeof body.text === "string") {
+        if (!mine(row, "member")) return bad("Only whoever wrote it can edit it", 403);
+        text = body.text.replace(/\r/g, "").trim().slice(0, 1000);
+        if (!text) return bad("Write something first");
+      }
+      if (typeof body.pinned === "boolean") { if (!isOrganizer) return bad("Only organizers can pin notes", 403); pinned = body.pinned ? 1 : 0; }
+      await db.batch([db.prepare("UPDATE trip_notes SET text = ?, pinned = ?, updated_at = ? WHERE id = ?").bind(text, pinned, text !== row.text ? now : row.updated_at, row.id), bump(db, tripId)]);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      if (!mine(row, "member") && !isOrganizer) return bad("Only whoever wrote it or an organizer can delete it", 403);
+      await db.batch([db.prepare("DELETE FROM trip_notes WHERE id = ?").bind(row.id), bump(db, tripId)]);
       return json({ ok: true });
     }
   }
