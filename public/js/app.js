@@ -236,16 +236,19 @@ function tripDayIso(i) { const [y, m, d] = S.data.trip.startDate.split("-").map(
 const wxLoc = () => { const t = S.data.trip; return t.base || (t.center && { lat: t.center[0], lon: t.center[1] }) || null; };
 const hh12 = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
 
-// One forecast per trip, kept for 30 minutes: current, 16 days, and hour by hour
-async function loadForecast() {
-  const loc = wxLoc();
-  if (!loc || S.store.demo && !window.WX_TEST) return null;
-  const key = `${S.tripId}|${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`;
-  if (S.fc?.key === key && Date.now() - S.fc.at < 30 * 60000) return S.fc.data;
-  if (S.fcP?.key === key) return S.fcP.p;
+// Forecasts, one per area, kept for 30 minutes: the destination, each day's area, and where you are
+const fcKey = (loc) => `${loc.lat.toFixed(1)},${loc.lon.toFixed(1)}`;
+async function forecastAt(loc) {
+  if (!loc || (S.store.demo && !window.WX_TEST)) return null;
+  const key = fcKey(loc);
+  S.fcm ||= {};
+  const c = S.fcm[key];
+  if (c && "data" in c && Date.now() - c.at < 30 * 60000) return c.data;
+  if (c?.p) return c.p;
   const p = (async () => {
     try {
-      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=16&timezone=auto`);
+      const [la, lo] = key.split(",");
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=16&timezone=auto`);
       if (!r.ok) throw new Error("weather");
       const d = await r.json();
       const data = {
@@ -254,62 +257,97 @@ async function loadForecast() {
           sunrise: d.daily.sunrise?.[i]?.slice(11, 16) || null, sunset: d.daily.sunset?.[i]?.slice(11, 16) || null, uv: d.daily.uv_index_max?.[i] ?? null, wind: d.daily.wind_speed_10m_max?.[i] != null ? Math.round(d.daily.wind_speed_10m_max[i]) : null })),
         hours: (d.hourly?.time || []).map((t, i) => ({ date: t.slice(0, 10), h: +t.slice(11, 13), temp: Math.round(d.hourly.temperature_2m[i]), rain: d.hourly.precipitation_probability[i] ?? 0, kind: WX_KIND(d.hourly.weather_code[i]) })),
       };
-      S.fc = { key, at: Date.now(), data };
+      S.fcm[key] = { at: Date.now(), data };
       return data;
-    } catch { S.fc = { key, at: Date.now() - 25 * 60000, data: null }; return null; }
-    finally { S.fcP = null; }
+    } catch { S.fcm[key] = { at: Date.now() - 25 * 60000, data: null }; return null; }
   })();
-  S.fcP = { key, p };
+  S.fcm[key] = { ...(c || {}), p };
   return p;
 }
-// The days the strip shows: the trip's days if they're in the forecast, else the next few days
+const fcCached = (loc) => (loc ? S.fcm?.[fcKey(loc)]?.data || null : null);
+// Older callers: the destination's forecast
+async function loadForecast() { const d = await forecastAt(wxLoc()); S.fc = { data: d }; await loadDayForecasts(); return d; }
+// Where each trip day is spent: around that day's planned places, else that night's stay, else the destination
+function dayArea(di) {
+  const t = S.data.trip;
+  const d = t.plan?.days?.[di];
+  const stops = d ? dayItems(d, di).filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter((p) => p && p.category !== "stay") : [];
+  if (stops.length) {
+    const lat = stops.reduce((a, p) => a + p.lat, 0) / stops.length, lon = stops.reduce((a, p) => a + p.lon, 0) / stops.length;
+    return { loc: { lat, lon }, label: `around ${stops.slice(0, 2).map((p) => p.name).join(" & ")}${stops.length > 2 ? " and more" : ""}` };
+  }
+  const st = stayForNight(di, t.base, prefsNow());
+  if (st) return { loc: st, label: `near ${st.name}` };
+  const l = wxLoc();
+  return l ? { loc: l, label: `in ${t.destination.split(",")[0]}` } : null;
+}
+async function loadDayForecasts() {
+  const t = S.data?.trip; if (!t?.startDate) return;
+  await Promise.all(Array.from({ length: t.days }, (_, i) => forecastAt(dayArea(i)?.loc)));
+}
+const onTripDay = () => tripDayIndex() != null;
+const hereFc = () => (S.here && onTripDay() ? fcCached(S.here) : null);
+// The days the strip shows: the trip's days (each from its own area) if they're in the forecast, else the next few days
 function wxDays(fc) {
   const t = S.data.trip;
   if (t.startDate) {
-    const trip = Array.from({ length: t.days }, (_, i) => ({ i, date: tripDayIso(i) }));
     const today = isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date());
+    const trip = Array.from({ length: t.days }, (_, i) => ({ i, date: tripDayIso(i) }));
     if (trip[trip.length - 1].date < today) return { mode: "over", list: [] };
-    const have = trip.map((x) => ({ ...x, f: fc.days.find((d) => d.date === x.date) })).filter((x) => x.f && x.date >= today);
+    const have = trip.map((x) => { const ar = dayArea(x.i); const dfc = fcCached(ar?.loc) || fc; return { ...x, area: ar?.label || "", fc: dfc, f: dfc?.days.find((d) => d.date === x.date) }; }).filter((x) => x.f && x.date >= today);
     if (have.length) return { mode: "trip", list: have };
     return { mode: "later", list: [], first: trip[0].date };
   }
-  return { mode: "next", list: fc.days.slice(0, 5).map((f) => ({ date: f.date, f })) };
+  return { mode: "next", list: fc.days.slice(0, 5).map((f) => ({ date: f.date, f, fc })) };
 }
 const dayShort = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
 function renderWxStrip() {
   const box = $("wxStrip"); if (!box) return;
-  const fc = S.fc?.data;
-  if (!fc) { box.innerHTML = ""; loadForecast().then((d) => { if (d && S.tab === "home") { renderWxStrip(); renderRainSwaps(); } }); return; }
+  const fc = fcCached(wxLoc());
+  if (!fc) {
+    box.innerHTML = "";
+    if (!S.wxLoading) { S.wxLoading = true; loadForecast().then((d) => { S.wxLoading = false; if (d && S.tab === "home") { renderWxStrip(); renderRainSwaps(); } }); }
+    return;
+  }
   const v = wxDays(fc);
-  if (v.mode === "over" || !fc.now) { box.innerHTML = ""; return; }
-  const place = S.data.trip.destination.split(",")[0];
+  const here = hereFc();
+  const now = here?.now || fc.now;
+  if (v.mode === "over" || !now) { box.innerHTML = ""; return; }
   const chips = v.list.slice(0, 7).map((x) => `<span class="wx-chip${(x.f.rain ?? 0) >= 60 ? " wet" : ""}" data-wxday="${x.date}">${x.i != null ? `<small>Day ${x.i + 1}</small>` : ""}<small>${esc(dayShort(x.date))}</small>${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${(x.f.rain ?? 0) >= 30 ? `${x.f.rain}% rain` : `${x.f.min}° low`}</small></span>`).join("");
   box.innerHTML = `<button class="wx-strip" id="wxOpen" aria-label="Weather forecast">
-    <span class="wx-now">${WX_ICON[fc.now.kind] || WX_ICON.sun}<span><b>${fc.now.temp}° ${WX_WORD[fc.now.kind]}</b><small>in ${esc(place)} now</small></span></span>
+    <span class="wx-now" ${here ? 'data-wxday="here"' : ""}>${WX_ICON[now.kind] || WX_ICON.sun}<span><b>${now.temp}° ${WX_WORD[now.kind]}</b><small>${here ? "where you are" : `in ${esc(S.data.trip.destination.split(",")[0])} now`}</small></span></span>
     ${chips ? `<span class="wx-chips">${chips}</span>` : `<span class="wx-later">${v.mode === "later" ? `Forecast for your trip shows about 2 weeks before ${esc(new Date(v.first + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }))}` : ""}</span>`}
   </button>`;
   $("wxOpen").onclick = (e) => { const c = e.target.closest("[data-wxday]"); openForecast(c ? c.dataset.wxday : null); };
+  if (S.here && onTripDay() && !here) forecastAt(S.here).then((d) => d && renderWxStrip());
 }
-// One weather card: pick a day, see that day hour by hour
+// One weather card: pick a day (or "Here, now" during the trip), see it hour by hour
 function openForecast(pick) {
-  const fc = S.fc?.data; if (!fc) return;
+  const fc = fcCached(wxLoc()); if (!fc) return;
   const v = wxDays(fc);
-  const list = v.list.length ? v.list : fc.days.slice(0, 7).map((f) => ({ date: f.date, f }));
-  let sel = list.find((x) => x.date === pick)?.date || list[0]?.date;
+  const list = v.list.length ? v.list : fc.days.slice(0, 7).map((f) => ({ date: f.date, f, fc }));
+  const here = hereFc();
+  let sel = pick === "here" && here ? "here" : list.find((x) => x.date === pick)?.date || (here ? "here" : list[0]?.date);
   const uvWord = (u) => (u == null ? "" : u < 3 ? "low" : u < 6 ? "moderate" : u < 8 ? "high" : "very high");
-  const nowIso = isoDay(new Date()), nowH = new Date().getHours();
+  const hourRow = (hours, label) => hours.length ? `<p class="fs-lbl">${label}</p><div class="wx-hours">${hours.map((h) => `<span class="${h.rain >= 60 ? "wet" : ""}"><small>${esc(hh12(h.h))}</small>${WX_ICON[h.kind] || WX_ICON.sun}<b>${h.temp}°</b><small>${h.rain}% rain</small></span>`).join("")}</div>` : `<p class="hint">Hour-by-hour shows closer to the day.</p>`;
   const draw = () => {
-    const day = list.find((x) => x.date === sel), f = day.f;
-    const hours = fc.hours.filter((h) => h.date === sel && h.h >= 6 && h.h <= 23 && (sel !== nowIso || h.h >= nowH));
-    const wetHours = hours.filter((h) => h.rain >= 60).map((h) => h.h);
-    const title = day.i != null ? `Day ${day.i + 1}` : new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long" });
-    $("dialogBody").innerHTML = `<div class="wxc">
-      <div class="wxc-head"><h2 class="h2">Weather in ${esc(S.data.trip.destination.split(",")[0])}</h2><button class="round sm" id="wxClose" aria-label="Close">${X_ICON}</button></div>
-      <div class="wxc-days" role="tablist">${list.map((x) => `<button role="tab" aria-selected="${x.date === sel}" class="wxc-day${x.date === sel ? " on" : ""}${(x.f.rain ?? 0) >= 60 ? " wet" : ""}" data-sel="${x.date}">
-        <small>${x.i != null ? `Day ${x.i + 1}` : esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" }))}</small><small>${esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: x.i != null ? "short" : undefined, day: "numeric", month: x.i != null ? undefined : "short" }))}</small>
-        ${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${x.f.min}°</small></button>`).join("")}</div>
-      <div class="wxc-main${(f.rain ?? 0) >= 60 ? " wet" : ""}">
-        <div class="wxc-big">${WX_ICON[f.kind] || WX_ICON.sun}<div><span class="wxc-temp">${f.max}°<small> / ${f.min}°</small></span><b>${title} · ${WX_WORD[f.kind]}</b><small>${esc(new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</small></div></div>
+    let main, hoursHtml;
+    if (sel === "here") {
+      const [d0, t0] = (here.now.time || "").split("T"), h0 = +(t0 || "0").slice(0, 2);
+      const next = here.hours.filter((h) => (h.date === d0 && h.h >= h0) || h.date > d0).slice(0, 12);
+      const today = here.days.find((d) => d.date === d0);
+      const wet = next.filter((h) => h.rain >= 60);
+      main = `<div class="wxc-main${wet.length ? " wet" : ""}"><div class="wxc-big">${WX_ICON[here.now.kind] || WX_ICON.sun}<div><span class="wxc-temp">${here.now.temp}°${today ? `<small> / ${today.max}° high</small>` : ""}</span><b>Where you are · ${WX_WORD[here.now.kind]}</b><small>Right now</small></div></div>
+        ${wet.length ? `<p class="wxc-note">🌧 Rain likely around ${esc(hh12(wet[0].h))}. Have a covered plan ready.</p>` : `<p class="wxc-note">No rain expected in the next few hours.</p>`}</div>`;
+      hoursHtml = hourRow(next, "Next 12 hours");
+    } else {
+      const day = list.find((x) => x.date === sel), f = day.f, dfc = day.fc || fc;
+      const nowIso = isoDay(new Date()), nowH = new Date().getHours();
+      const hours = dfc.hours.filter((h) => h.date === sel && h.h >= 6 && h.h <= 23 && (sel !== nowIso || h.h >= nowH));
+      const wetHours = hours.filter((h) => h.rain >= 60).map((h) => h.h);
+      const title = day.i != null ? `Day ${day.i + 1}` : new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long" });
+      main = `<div class="wxc-main${(f.rain ?? 0) >= 60 ? " wet" : ""}">
+        <div class="wxc-big">${WX_ICON[f.kind] || WX_ICON.sun}<div><span class="wxc-temp">${f.max}°<small> / ${f.min}°</small></span><b>${title} · ${WX_WORD[f.kind]}</b><small>${esc(new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}${day.area ? ` · ${esc(day.area)}` : ""}</small></div></div>
         <div class="wxc-facts">
           <div><small>Rain</small><b>${f.rain ?? "–"}%</b></div>
           ${f.wind != null ? `<div><small>Wind</small><b>${f.wind} km/h</b></div>` : ""}
@@ -318,9 +356,16 @@ function openForecast(pick) {
           ${f.sunset ? `<div><small>Sunset</small><b>${esc(fromMin(toMin(f.sunset)))}</b></div>` : ""}
         </div>
         ${wetHours.length ? `<p class="wxc-note">🌧 Rain likely around ${esc(hh12(wetHours[0]))}–${esc(hh12(wetHours[wetHours.length - 1] + 1))}. Keep outdoor plans for the dry hours.</p>` : (f.uv ?? 0) >= 8 ? `<p class="wxc-note">☀️ Strong sun. Sunscreen and water for the beach.</p>` : ""}
-      </div>
-      ${hours.length ? `<p class="fs-lbl">${sel === nowIso ? "Rest of today" : "Hour by hour"}</p><div class="wx-hours">${hours.map((h) => `<span class="${h.rain >= 60 ? "wet" : ""}"><small>${esc(hh12(h.h))}</small>${WX_ICON[h.kind] || WX_ICON.sun}<b>${h.temp}°</b><small>${h.rain}% rain</small></span>`).join("")}</div>` : `<p class="hint">Hour-by-hour shows closer to the day.</p>`}
-      <p class="hint wxc-src">Forecast from Open-Meteo for ${esc(S.data.trip.base ? S.data.trip.base.name : S.data.trip.destination)}.</p>
+      </div>`;
+      hoursHtml = hourRow(hours, sel === nowIso ? "Rest of today" : "Hour by hour");
+    }
+    $("dialogBody").innerHTML = `<div class="wxc">
+      <div class="wxc-head"><h2 class="h2">Weather in ${esc(S.data.trip.destination.split(",")[0])}</h2><button class="round sm" id="wxClose" aria-label="Close">${X_ICON}</button></div>
+      <div class="wxc-days" role="tablist">${here ? `<button role="tab" aria-selected="${sel === "here"}" class="wxc-day here${sel === "here" ? " on" : ""}" data-sel="here"><small>Here</small><small>now</small>${WX_ICON[here.now.kind] || WX_ICON.sun}<b>${here.now.temp}°</b><small>you</small></button>` : ""}${list.map((x) => `<button role="tab" aria-selected="${x.date === sel}" class="wxc-day${x.date === sel ? " on" : ""}${(x.f.rain ?? 0) >= 60 ? " wet" : ""}" data-sel="${x.date}">
+        <small>${x.i != null ? `Day ${x.i + 1}` : esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" }))}</small><small>${esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: x.i != null ? "short" : undefined, day: "numeric", month: x.i != null ? undefined : "short" }))}</small>
+        ${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${x.f.min}°</small></button>`).join("")}</div>
+      ${main}
+      ${hoursHtml}
     </div>`;
     $("wxClose").onclick = () => ($("dialog").hidden = true);
     $("dialogBody").querySelectorAll("[data-sel]").forEach((b) => (b.onclick = () => { sel = b.dataset.sel; draw(); }));
@@ -345,13 +390,14 @@ function rainBlock(fcHours, date, aroundMin) {
   return `${hh12(a)}–${hh12(b + 1)}`;
 }
 function rainSwaps() {
-  const fc = S.fc?.data, t = S.data.trip;
-  if (!fc || !t.plan || !t.startDate) return [];
+  const fc0 = fcCached(wxLoc()), t = S.data.trip;
+  if (!fc0 || !t.plan || !t.startDate) return [];
   const keep = new Set(ls.get(rainKeepKey(), []) || []);
   const today = isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date());
   const out = [];
   t.plan.days.forEach((d, di) => {
     const date = tripDayIso(di);
+    const fc = fcCached(dayArea(di)?.loc) || fc0;
     if (date < today || !fc.hours.some((h) => h.date === date)) return;
     const items = dayItems(d, di);
     const opts = { base: endsFor(di).start, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() };
@@ -2176,7 +2222,7 @@ function renderPlan() {
   $("tab-plan").classList.toggle("stay-editing", editingStay);
   $("inclUndecided").checked = !!trip.plan?.includeUndecided;
   $("todayBox").innerHTML = todayCardHtml(); wireToday($("todayBox"));
-  if (S.fc?.data) renderRainSwaps(); else loadForecast().then((d) => d && renderRainSwaps());
+  if (fcCached(wxLoc())) renderRainSwaps(); else loadForecast().then((d) => d && renderRainSwaps());
   $("prefsBox").innerHTML = `<div class="prefs-sum"><div><small>How you travel</small><b>${esc({ relaxed: "Relaxed", normal: "Normal pace", packed: "Packed" }[pr.pace])} · ${esc(pr.start)}–${esc(pr.end)} · ${esc(MODE_LABEL[pr.mode])}</b>
       <span>${pr.shortEnds ? "Shorter first and last day" : "Full first and last day"}${pr.breakAfternoon ? " · afternoon break" : ""}${Object.keys(pr.pins).length ? ` · ${Object.keys(pr.pins).length} pinned` : ""}${Object.keys(pr.themes).length ? ` · ${Object.keys(pr.themes).length} themed day${Object.keys(pr.themes).length > 1 ? "s" : ""}` : ""}</span></div>
       ${isOrg() ? `<button class="btn ghost" id="prefsEdit">Change</button>` : ""}</div>`;
