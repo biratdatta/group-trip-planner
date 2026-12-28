@@ -1,5 +1,7 @@
 // Group Trip Planner: API Worker.
 import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
+import { authUrl, exchangeCode, accessToken, seal, ensureFolder, startUpload, fileInfo, trashFile, fetchMedia, fetchThumb } from "./drive.js";
+import { dayFor, placeFor, folderFor } from "../public/js/media.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
 // Everything else (the page, map, search, routes, photos) runs in the browser
@@ -86,6 +88,45 @@ const SCHEMA = [
      member TEXT NOT NULL,
      visited_at TEXT NOT NULL,
      PRIMARY KEY (trip_id, place_id, member))`,
+  // Trip photos and videos live in a Google Drive: the trip's (connected by an organizer) or a member's own.
+  `CREATE TABLE IF NOT EXISTS drive_links (
+     id TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     trip_id TEXT,
+     user_id TEXT,
+     email TEXT,
+     refresh_token TEXT NOT NULL,
+     created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS oauth_states (
+     state TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL,
+     trip_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS media (
+     id TEXT PRIMARY KEY,
+     trip_id TEXT NOT NULL,
+     link_id TEXT NOT NULL,
+     file_id TEXT,
+     uploader TEXT NOT NULL,
+     user_id TEXT,
+     name TEXT,
+     mime TEXT NOT NULL,
+     size INTEGER,
+     kind TEXT NOT NULL,
+     taken_at TEXT,
+     lat REAL, lon REAL,
+     day TEXT,
+     place_id TEXT,
+     status TEXT NOT NULL,
+     created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS media_trip ON media(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS media_folders (
+     link_id TEXT NOT NULL,
+     trip_id TEXT NOT NULL,
+     key TEXT NOT NULL,
+     folder_id TEXT NOT NULL,
+     PRIMARY KEY (link_id, trip_id, key))`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
@@ -109,6 +150,8 @@ const UPGRADES = [
   "ALTER TABLE expenses ADD COLUMN has_receipt INTEGER",
   // Roles: NULL = member, "co" = co-organizer, "money" = money keeper. The organizer is trips.owner_id.
   "ALTER TABLE members ADD COLUMN role TEXT",
+  // Where this member's uploads go: NULL = the trip's Drive, "me" = their own Drive
+  "ALTER TABLE members ADD COLUMN media_dest TEXT",
 ];
 
 let schemaReady = false;
@@ -498,6 +541,59 @@ async function handleApi(request, env) {
   if (method !== "GET" && !(await allowed(env.WRITE_LIMITER, user?.id || request.headers.get("cf-connecting-ip") || "local")))
     return bad("You're making changes very fast. Wait a minute and try again.", 429);
 
+  // ---- Google Drive for trip photos ---------------------------------------
+  if (parts[0] === "drive") {
+    if (!authOn || !user) return bad("Sign in first", 401);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const redirectUri = (local ? url.origin : "https://" + url.host) + "/api/drive/callback";
+    // GET /api/drive/connect?trip=ID&kind=trip|user -> Google's account picker
+    if (parts[1] === "connect" && method === "GET") {
+      if (!env.GOOGLE_CLIENT_SECRET) return bad("Google Drive isn't set up on the server yet", 503);
+      const tripId = text(url.searchParams.get("trip"), 12), kind = url.searchParams.get("kind") === "user" ? "user" : "trip";
+      const trip = /^[a-z0-9]{6,12}$/.test(tripId) && await db.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(tripId).first();
+      if (!trip) return bad("Trip not found", 404);
+      if (await db.prepare("SELECT 1 FROM trip_bans WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first()) return bad("The organizer removed you from this trip", 403);
+      if (kind === "trip") {
+        const role = trip.owner_id === user.id ? "owner" : (await db.prepare("SELECT role FROM members WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first())?.role;
+        if (trip.owner_id && role !== "owner" && role !== "co") return bad("Only the trip's organizers can connect the trip's Drive", 403);
+      }
+      const state = randomId(24);
+      await db.batch([
+        db.prepare("DELETE FROM oauth_states WHERE created_at < ?").bind(new Date(Date.now() - 3600_000).toISOString()),
+        db.prepare("INSERT INTO oauth_states (state, user_id, trip_id, kind, created_at) VALUES (?, ?, ?, ?, ?)").bind(state, user.id, tripId, kind, new Date().toISOString()),
+      ]);
+      return Response.redirect(authUrl(env, redirectUri, state), 302);
+    }
+    // GET /api/drive/callback?state&code -> save the connection, back to the trip
+    if (parts[1] === "callback" && method === "GET") {
+      const st = await db.prepare("SELECT * FROM oauth_states WHERE state = ?").bind(text(url.searchParams.get("state"), 40)).first();
+      if (st) await db.prepare("DELETE FROM oauth_states WHERE state = ?").bind(st.state).run();
+      const back = (msg) => Response.redirect(url.origin + "/?drive=" + encodeURIComponent(msg) + (st ? "#" + st.trip_id : ""), 302);
+      if (!st || st.user_id !== user.id || Date.parse(st.created_at) < Date.now() - 3600_000) return back("expired");
+      if (url.searchParams.get("error")) return back("cancelled");
+      let got;
+      try { got = await exchangeCode(env, text(url.searchParams.get("code"), 512), redirectUri); }
+      catch (e) { return back(e.message.includes("Tick") ? "noscope" : "failed"); }
+      if (!got.refresh) return back("failed");
+      const id = randomId(12), sealed = await seal(env, got.refresh), now = new Date().toISOString();
+      const old = st.kind === "trip"
+        ? await db.prepare("SELECT id FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(st.trip_id).first()
+        : await db.prepare("SELECT id FROM drive_links WHERE kind = 'user' AND user_id = ?").bind(user.id).first();
+      const stmts = [db.prepare("INSERT INTO drive_links (id, kind, trip_id, user_id, email, refresh_token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, st.kind, st.kind === "trip" ? st.trip_id : null, user.id, got.email, sealed, now), bump(db, st.trip_id)];
+      if (old) stmts.unshift(db.prepare("DELETE FROM drive_links WHERE id = ?").bind(old.id), db.prepare("DELETE FROM media_folders WHERE link_id = ?").bind(old.id));
+      if (st.kind === "user") stmts.push(db.prepare("UPDATE members SET media_dest = 'me' WHERE trip_id = ? AND user_id = ?").bind(st.trip_id, user.id));
+      await db.batch(stmts);
+      return back("ok");
+    }
+    // DELETE /api/drive/me -> forget my own Drive (files stay in it)
+    if (parts[1] === "me" && method === "DELETE") {
+      const old = await db.prepare("SELECT id FROM drive_links WHERE kind = 'user' AND user_id = ?").bind(user.id).first();
+      if (old) await db.batch([db.prepare("DELETE FROM drive_links WHERE id = ?").bind(old.id), db.prepare("DELETE FROM media_folders WHERE link_id = ?").bind(old.id), db.prepare("UPDATE members SET media_dest = NULL WHERE user_id = ?").bind(user.id)]);
+      return json({ ok: true });
+    }
+    return bad("Not found", 404);
+  }
+
   let body = {};
   const isReceipt = parts[0] === "trips" && parts[2] === "expenses" && parts[4] === "receipt";
   if ((method === "POST" || method === "PUT") && !isReceipt) {
@@ -591,12 +687,118 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM receipts WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM media_folders WHERE trip_id = ?").bind(tripId),
+      db.prepare("DELETE FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trip_bans WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM places WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM members WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM trips WHERE id = ?").bind(tripId),
     ]);
     return json({ ok: true });
+  }
+
+  // ---- trip photos and videos (members only) --------------------------------
+  if (parts[2] === "media" || parts[2] === "drive" || parts[2] === "media-dest") {
+    if (!authOn || !user) return bad("Sign in first", 401);
+    const tripLink = await db.prepare("SELECT * FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(tripId).first();
+    const myLink = await db.prepare("SELECT * FROM drive_links WHERE kind = 'user' AND user_id = ?").bind(user.id).first();
+    const myRow = await db.prepare("SELECT media_dest FROM members WHERE trip_id = ? AND user_id = ?").bind(tripId, user.id).first();
+    const wantsMine = myRow?.media_dest === "me" && !!myLink;
+    const driveErr = (e) => e.code === "revoked" ? bad("The Google Drive connection stopped working. Connect it again.", 409) : (console.warn("drive", e.message), bad("Couldn't reach Google Drive. Try again in a moment.", 502));
+
+    // GET /api/trips/:id/media -> where uploads go, and everything uploaded
+    if (parts[2] === "media" && parts.length === 3 && method === "GET") {
+      const rows = await db.prepare("SELECT id, uploader, name, mime, size, kind, taken_at, lat, lon, day, place_id, created_at, user_id FROM media WHERE trip_id = ? AND status = 'done' ORDER BY COALESCE(taken_at, created_at)").bind(tripId).all();
+      return json({
+        drive: { trip: tripLink ? { email: tripLink.email } : null, me: myLink ? { email: myLink.email } : null, dest: wantsMine ? "me" : "trip", configured: !!env.GOOGLE_CLIENT_SECRET },
+        items: rows.results.map(({ user_id, ...r }) => ({ ...r, mine: user_id === user.id })),
+      });
+    }
+    // PUT /api/trips/:id/media-dest {dest: "trip" | "me"}
+    if (parts[2] === "media-dest" && method === "PUT") {
+      const dest = body.dest === "me" ? "me" : null;
+      if (dest && !myLink) return bad("Connect your own Google Drive first");
+      await db.prepare("UPDATE members SET media_dest = ? WHERE trip_id = ? AND user_id = ?").bind(dest, tripId, user.id).run();
+      return json({ ok: true });
+    }
+    // DELETE /api/trips/:id/drive -> an organizer disconnects the trip's Drive (files stay in it)
+    if (parts[2] === "drive" && method === "DELETE") {
+      if (!isOrganizer) return organizerOnly();
+      if (tripLink) await db.batch([db.prepare("DELETE FROM drive_links WHERE id = ?").bind(tripLink.id), db.prepare("DELETE FROM media_folders WHERE link_id = ?").bind(tripLink.id), bump(db, tripId)]);
+      return json({ ok: true });
+    }
+    // POST /api/trips/:id/media {name, mime, size, taken, lat, lon} -> an address to upload the file straight to Drive
+    if (parts[2] === "media" && parts.length === 3 && method === "POST") {
+      const mime = text(body.mime, 100).toLowerCase(), size = Math.round(Number(body.size));
+      const kind = mime.startsWith("image/") ? "photo" : mime.startsWith("video/") ? "video" : null;
+      if (!kind) return bad("Only photos and videos can be uploaded");
+      if (!(size > 0) || size > (kind === "photo" ? 50 : 2048) * 1048576) return bad(kind === "photo" ? "Photos can be up to 50 MB" : "Videos can be up to 2 GB");
+      const link = wantsMine ? myLink : tripLink;
+      if (!link) return bad("No Google Drive is connected for this trip yet", 409);
+      const tr = await db.prepare("SELECT name, start_date, days FROM trips WHERE id = ?").bind(tripId).first();
+      const taken = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z?$/.test(body.taken || "") ? body.taken : null;
+      const lat = body.lat == null || body.lon == null ? null : num(body.lat, -90, 90), lon = lat == null ? null : num(body.lon, -180, 180);
+      const day = dayFor(taken, tr.start_date, tr.days);
+      const places = (await db.prepare("SELECT id, name, lat, lon FROM places WHERE trip_id = ?").bind(tripId).all()).results;
+      const place = placeFor(lat, lon, places);
+      let uploadUrl;
+      try {
+        const token = await accessToken(env, link);
+        const folder = async (key, name, parent) => {
+          const hit = await db.prepare("SELECT folder_id FROM media_folders WHERE link_id = ? AND trip_id = ? AND key = ?").bind(link.id, tripId, key).first();
+          if (hit) return hit.folder_id;
+          const id = await ensureFolder(token, name, parent);
+          await db.prepare("INSERT OR REPLACE INTO media_folders (link_id, trip_id, key, folder_id) VALUES (?, ?, ?, ?)").bind(link.id, tripId, key, id).run();
+          return id;
+        };
+        const root = await folder("root", "Roamies - " + (tr.name || "Trip"), null);
+        const sub = await folder("day:" + (day ?? "none"), folderFor(day, tr.start_date), root);
+        const name = text(body.name, 120).replace(/[\\/:*?"<>|]/g, "_") || (kind + "-" + Date.now());
+        uploadUrl = await startUpload(token, { name, mime, size, parent: sub, origin: url.origin, description: [place ? place.name : null, "Uploaded by " + me + " with Roamies"].filter(Boolean).join(" · ") });
+      } catch (e) { return driveErr(e); }
+      const id = randomId(12);
+      await db.prepare("INSERT INTO media (id, trip_id, link_id, uploader, user_id, name, mime, size, kind, taken_at, lat, lon, day, place_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+        .bind(id, tripId, link.id, me, user.id, text(body.name, 120), mime, size, kind, taken, lat, lon, day == null ? null : String(day), place ? place.id : null, now).run();
+      return json({ id, uploadUrl, day, placeId: place ? place.id : null }, 201);
+    }
+    const m = parts[3] && await db.prepare("SELECT * FROM media WHERE id = ? AND trip_id = ?").bind(text(parts[3], 20), tripId).first();
+    if (parts[2] === "media" && parts[3] && !m) return bad("Not found", 404);
+    const linkOf = async (row) => row && await db.prepare("SELECT * FROM drive_links WHERE id = ?").bind(row.link_id).first();
+    // POST /api/trips/:id/media/:mid/done {fileId} -> the upload finished
+    if (parts[2] === "media" && parts[4] === "done" && method === "POST") {
+      if (m.user_id !== user.id || m.status !== "pending") return bad("Not yours", 403);
+      const link = await linkOf(m); if (!link) return bad("That Drive isn't connected any more", 409);
+      try {
+        const info = await fileInfo(await accessToken(env, link), text(body.fileId, 200));
+        if (!info || info.trashed) return bad("The file didn't arrive in Drive");
+        await db.batch([db.prepare("UPDATE media SET file_id = ?, status = 'done', size = ? WHERE id = ?").bind(info.id, Number(info.size) || m.size, m.id), bump(db, tripId)]);
+      } catch (e) { return driveErr(e); }
+      return json({ ok: true });
+    }
+    // GET /api/trips/:id/media/:mid/thumb and /file -> shown through Roamies, so nothing in Drive is made public
+    if (parts[2] === "media" && (parts[4] === "thumb" || parts[4] === "file") && method === "GET") {
+      if (m.status !== "done") return bad("Not found", 404);
+      const link = await linkOf(m); if (!link) return bad("That Drive isn't connected any more", 410);
+      let r;
+      try {
+        const token = await accessToken(env, link);
+        r = parts[4] === "thumb" ? await fetchThumb(token, m.file_id, url.searchParams.get("big") ? 1600 : 480) : await fetchMedia(token, m.file_id, request.headers.get("range"));
+      } catch (e) { return driveErr(e); }
+      if (!r || !r.ok && r.status !== 206) return bad("Not available", r ? r.status : 404);
+      const h = new Headers({ "content-type": parts[4] === "thumb" ? (r.headers.get("content-type") || "image/jpeg") : m.mime, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline" });
+      for (const k of ["content-length", "content-range", "accept-ranges"]) if (r.headers.get(k)) h.set(k, r.headers.get(k));
+      return new Response(r.body, { status: r.status, headers: h });
+    }
+    // DELETE /api/trips/:id/media/:mid -> whoever uploaded it, or an organizer (moves it to the Drive's bin)
+    if (parts[2] === "media" && parts[3] && !parts[4] && method === "DELETE") {
+      if (m.user_id !== user.id && !isOrganizer) return bad("Only whoever uploaded it or an organizer can delete this", 403);
+      const link = await linkOf(m);
+      if (link && m.file_id) { try { await trashFile(await accessToken(env, link), m.file_id); } catch {} }
+      await db.batch([db.prepare("DELETE FROM media WHERE id = ?").bind(m.id), bump(db, tripId)]);
+      return json({ ok: true });
+    }
+    return bad("Not found", 404);
   }
 
   // DELETE /api/trips/:id/members/:name -> organizer removes someone (they can't rejoin with the link)

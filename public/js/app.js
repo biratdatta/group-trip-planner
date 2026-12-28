@@ -1,4 +1,5 @@
 import { pickStore } from "./store.js";
+import { readExif, readVideoMeta, groupMedia } from "./media.js";
 import { SAMPLE_CATALOG, SAMPLE_TRIP } from "./sample.js";
 import {
   CATEGORIES, searchPlaces, routeThrough, travelMatrix, photosNear, ideasNear, ideasInArea,
@@ -101,6 +102,180 @@ function dialog(html, wire) {
   wire?.(close);
   return close;
 }
+// ---- Trip photos & videos: kept in a Google Drive, sorted by day, place and person ----
+const PH = { tripId: null, data: null, by: "day", queue: [], loading: null };
+const PH_ICON = {
+  drive: '<svg viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.7 4.7 0 0 0 7 18.5z"/><path d="M12 15.5v-5M9.8 12.6L12 10.4l2.2 2.2"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M12 16V4M6.5 9.5L12 4l5.5 5.5M4.5 15.5V19a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3.5"/></svg>',
+};
+async function loadPhotos(force) {
+  if (!S.data) return;
+  if (PH.tripId !== S.tripId) { PH.tripId = S.tripId; PH.data = null; }
+  if (PH.data && !force && PH.ver === S.data.trip.version) return renderPhotos();
+  renderPhotos();
+  const ver = S.data.trip.version;
+  try { PH.data = await (PH.loading ||= S.store.media(S.tripId)); PH.ver = ver; }
+  catch (e) { PH.data = { error: e.message }; }
+  finally { PH.loading = null; }
+  if (S.tab === "photos") renderPhotos();
+}
+const phUrl = (it, what, big) => `/api/trips/${S.tripId}/media/${it.id}/${what}${big ? "?big=1" : ""}`;
+function phDriveCard() {
+  const d = PH.data;
+  if (!d) return `<div class="card-soft ph-card"><p class="hint">Loading photos…</p></div>`;
+  if (d.error) return `<div class="card-soft ph-card"><p class="hint">${esc(d.error)}</p><button class="btn ghost" id="phRetry">Try again</button></div>`;
+  if (d.demo) return `<div class="card-soft ph-card"><div class="ph-hero">${PH_ICON.drive}</div><h2 class="h2">Share photos from the trip</h2><p class="hint">Everyone in the trip uploads to one Google Drive, and Roamies sorts the shots by day, place and person. This works on the live app, not in the demo.</p></div>`;
+  const { trip, me, dest, configured } = d.drive;
+  if (!configured) return `<div class="card-soft ph-card"><div class="ph-hero">${PH_ICON.drive}</div><h2 class="h2">Photos aren't switched on yet</h2><p class="hint">The app's owner needs to finish the Google Drive setup on the server.</p></div>`;
+  const org = isOrg();
+  if (!trip && !me) return `<div class="card-soft ph-card"><div class="ph-hero">${PH_ICON.drive}</div>
+    <h2 class="h2">Keep everyone's photos in one place</h2>
+    <p class="hint">${org ? "Connect a Google Drive for this trip. It can be any Google account, even a fresh one made just for the trip. Everyone in the trip can then upload, and Roamies puts each shot in a folder for its day." : "An organizer can connect a Google Drive for the whole group. Until then, you can keep your uploads in your own Drive."}</p>
+    <div class="ph-actions">${org ? `<a class="btn orange" href="/api/drive/connect?trip=${S.tripId}&kind=trip">${PH_ICON.drive}Connect the trip's Drive</a>` : ""}<a class="btn ghost" href="/api/drive/connect?trip=${S.tripId}&kind=user">Use my own Drive</a></div>
+    <p class="ph-fine">Roamies can only see the files it uploads, never the rest of the Drive.</p></div>`;
+  return `<div class="card-soft ph-card">
+    <div class="ph-row"><span class="ph-badge">${PH_ICON.drive}</span><div class="ph-where"><small>Your uploads go to</small><b>${dest === "me" ? "Your own Drive" : "The trip's Drive"}</b><span>${esc(dest === "me" ? me.email : trip?.email || "")}</span></div>
+      <button class="btn ghost" id="phChange">Change</button></div>
+    <button class="btn orange ph-upload" id="phPick">${PH_ICON.up}Upload photos and videos</button>
+    <p class="ph-fine">Only people in this trip can upload and see them. Each shot goes in a folder for its day.</p></div>`;
+}
+function phTile(it) {
+  const vid = it.kind === "video";
+  return `<button class="ph-tile${vid ? " vid" : ""}" data-mid="${esc(it.id)}" aria-label="${esc((vid ? "Video" : "Photo") + " by " + it.uploader)}">
+    <img loading="lazy" src="${phUrl(it, "thumb")}" alt="" onerror="this.classList.add('broken')">${vid ? `<span class="ph-play">${PH_ICON.play}</span>` : ""}</button>`;
+}
+function renderPhotos() {
+  if (!$("tab-photos")) return;
+  $("phDrive").innerHTML = phDriveCard();
+  const items = PH.data?.items || [];
+  $("phGalleryHead").hidden = !items.length;
+  $("phBy").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.by === PH.by));
+  const t = S.data.trip;
+  const groups = groupMedia(items, PH.by, { places: S.data.places, startDate: t.startDate, days: t.days });
+  $("phGallery").innerHTML = items.length
+    ? groups.map((g) => `<div class="ph-group"><div class="ph-ghead">${PH.by === "person" ? avatar(g.label, "xs") : ""}<b>${esc(g.label.replace(" - ", " – "))}</b><span>${g.items.length}</span></div><div class="ph-grid">${g.items.map(phTile).join("")}</div></div>`).join("")
+    : PH.data?.drive && (PH.data.drive.trip || PH.data.drive.me) ? `<div class="empty-state slim"><b>No photos yet</b>Be the first to add some from the trip.</div>` : "";
+  renderQueue();
+  const pick = $("phPick"); if (pick) pick.onclick = () => $("phFiles").click();
+  const ch = $("phChange"); if (ch) ch.onclick = phChangeDialog;
+  const rt = $("phRetry"); if (rt) rt.onclick = () => loadPhotos(true);
+}
+function renderQueue() {
+  const q = PH.queue;
+  $("phQueue").hidden = !q.length;
+  $("phQueue").innerHTML = q.map((u) => `<div class="ph-q ${u.state}"><span class="ph-qname">${esc(u.file.name)}</span><span class="ph-qbar"><i style="width:${Math.round(u.pct * 100)}%"></i></span><span class="ph-qstate">${u.state === "done" ? "Uploaded" : u.state === "error" ? esc(u.error) : u.state === "wait" ? "Waiting" : Math.round(u.pct * 100) + "%"}</span></div>`).join("");
+}
+function phChangeDialog() {
+  const { trip, me, dest } = PH.data.drive;
+  const org = isOrg();
+  dialog(`<h2 class="h2">Where your uploads go</h2>
+    <p class="hint">Photos you've already uploaded stay where they are. This only changes new uploads.</p>
+    <div class="ph-dests">
+      <button class="ph-dest${dest === "trip" ? " on" : ""}" data-dest="trip" ${trip ? "" : "disabled"}><b>The trip's Drive</b><span>${trip ? esc(trip.email) : "Not connected yet"}</span></button>
+      <button class="ph-dest${dest === "me" ? " on" : ""}" data-dest="me"><b>My own Drive</b><span>${me ? esc(me.email) : "Connect a Google account of yours"}</span></button>
+    </div>
+    <div class="ph-links">
+      ${me ? `<a class="link" href="/api/drive/connect?trip=${S.tripId}&kind=user">Use a different account for my Drive</a><button class="link" id="phForgetMe">Disconnect my Drive</button>` : ""}
+      ${org ? `<a class="link" href="/api/drive/connect?trip=${S.tripId}&kind=trip">${trip ? "Switch the trip's Drive to another account" : "Connect the trip's Drive"}</a>${trip ? `<button class="link danger" id="phForgetTrip">Disconnect the trip's Drive</button>` : ""}` : ""}
+    </div>
+    <div class="dlg-actions"><button class="btn ghost" id="phClose">Done</button></div>`, (close) => {
+    $("phClose").onclick = close;
+    document.querySelectorAll(".ph-dest").forEach((b) => (b.onclick = async () => {
+      if (b.dataset.dest === "me" && !me) { location.href = `/api/drive/connect?trip=${S.tripId}&kind=user`; return; }
+      await busy(b, async () => { await S.store.setMediaDest(S.tripId, b.dataset.dest); close(); await loadPhotos(true); toast(b.dataset.dest === "me" ? "New uploads go to your own Drive" : "New uploads go to the trip's Drive"); });
+    }));
+    const fm = $("phForgetMe"); if (fm) fm.onclick = () => busy(fm, async () => { await S.store.disconnectMyDrive(); close(); await loadPhotos(true); toast("Your Drive is disconnected. Files you uploaded stay in it."); });
+    const ft = $("phForgetTrip"); if (ft) ft.onclick = () => busy(ft, async () => {
+      if (!confirmInline(ft, "Tap again to disconnect")) return;
+      await S.store.disconnectTripDrive(S.tripId); close(); await reload(); await loadPhotos(true); toast("The trip's Drive is disconnected. The files stay in it.");
+    });
+  });
+}
+function confirmInline(btn, msg) { if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.dataset.label = btn.textContent; btn.textContent = msg; setTimeout(() => { delete btn.dataset.armed; btn.textContent = btn.dataset.label; }, 4000); return false; }
+async function readSlice(file, start, end) { return file.slice(Math.max(0, start), end).arrayBuffer(); }
+async function phMeta(file) {
+  const meta = { name: file.name, mime: file.type || (/\.(mov|mp4|m4v)$/i.test(file.name) ? "video/mp4" : "image/jpeg"), size: file.size, taken: null, lat: null, lon: null };
+  try {
+    if (meta.mime.startsWith("image/")) {
+      const x = readExif(await readSlice(file, 0, 256 * 1024));
+      Object.assign(meta, { taken: x.taken || null, lat: x.lat ?? null, lon: x.lon ?? null });
+    } else {
+      const x = readVideoMeta(await readSlice(file, 0, 512 * 1024), file.size > 512 * 1024 ? await readSlice(file, file.size - 512 * 1024, file.size) : null);
+      Object.assign(meta, { taken: x.taken || null, lat: x.lat ?? null, lon: x.lon ?? null });
+    }
+  } catch {}
+  if (!meta.taken && file.lastModified) { const d = new Date(file.lastModified); meta.taken = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19); }
+  return meta;
+}
+function putFile(url, file, onPct) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", url);
+    x.upload.onprogress = (e) => e.lengthComputable && onPct(e.loaded / e.total);
+    x.onload = () => { if (x.status >= 200 && x.status < 300) { try { resolve(JSON.parse(x.responseText)); } catch { reject(new Error("Drive sent an odd reply")); } } else reject(new Error(x.status === 403 ? "Drive is full or said no" : `Drive said ${x.status}`)); };
+    x.onerror = () => reject(new Error("Network dropped"));
+    x.send(file);
+  });
+}
+async function phUpload(files) {
+  const list = [...files].filter((f) => /^(image|video)\//.test(f.type) || /\.(heic|heif|jpe?g|png|mov|mp4|m4v)$/i.test(f.name));
+  if (!list.length) return toast("Pick photos or videos");
+  PH.queue = PH.queue.filter((u) => u.state !== "done" && u.state !== "error").concat(list.map((file) => ({ file, pct: 0, state: "wait" })));
+  renderQueue();
+  if (PH.running) return;
+  PH.running = true;
+  let ok = 0;
+  for (let u; (u = PH.queue.find((q) => q.state === "wait")); ) {
+    u.state = "up"; renderQueue();
+    try {
+      const meta = await phMeta(u.file);
+      const { id, uploadUrl } = await S.store.startMedia(S.tripId, meta);
+      const f = await putFile(uploadUrl, u.file, (p) => { u.pct = p; renderQueue(); });
+      await S.store.doneMedia(S.tripId, id, f.id);
+      u.state = "done"; u.pct = 1; ok++;
+    } catch (e) { u.state = "error"; u.error = e.message; }
+    renderQueue();
+  }
+  PH.running = false;
+  if (ok) { toast(`${ok} ${ok > 1 ? "files" : "file"} added`); await loadPhotos(true); }
+  setTimeout(() => { PH.queue = PH.queue.filter((u) => u.state !== "done"); renderQueue(); }, 3000);
+}
+function phViewer(mid) {
+  const items = groupMedia(PH.data.items, PH.by, { places: S.data.places, startDate: S.data.trip.startDate, days: S.data.trip.days }).flatMap((g) => g.items);
+  let i = items.findIndex((x) => x.id === mid);
+  if (i < 0) return;
+  const show = () => {
+    const it = items[i];
+    const place = it.place_id && placeById(it.place_id);
+    const when = it.taken_at ? new Date(it.taken_at.replace(/Z?$/, "")).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : null;
+    const canDel = it.mine || isOrg();
+    $("dialogBody").innerHTML = `<div class="ph-view">
+      <div class="ph-stage">${it.kind === "video" ? `<video src="${phUrl(it, "file")}" controls playsinline preload="metadata" poster="${phUrl(it, "thumb", 1)}"></video>` : `<img src="${phUrl(it, "thumb", 1)}" alt="">`}
+        ${items.length > 1 ? `<button class="ph-nav prev" aria-label="Previous">‹</button><button class="ph-nav next" aria-label="Next">›</button>` : ""}</div>
+      <div class="ph-info">${avatar(it.uploader, "xs")}<div><b>${esc(it.uploader)}</b><span>${[when, place?.name].filter(Boolean).map(esc).join(" · ")}</span></div>
+        <div class="ph-tools"><a class="btn ghost" href="${phUrl(it, "file")}" target="_blank" rel="noopener">Open full size</a>${canDel ? `<button class="btn ghost danger" id="phDel">Delete</button>` : ""}</div></div></div>`;
+    const nav = (d) => { i = (i + d + items.length) % items.length; show(); };
+    $("dialogBody").querySelector(".prev")?.addEventListener("click", () => nav(-1));
+    $("dialogBody").querySelector(".next")?.addEventListener("click", () => nav(1));
+    const del = $("phDel");
+    if (del) del.onclick = () => { if (!confirmInline(del, "Tap again to delete")) return; busy(del, async () => { await S.store.deleteMedia(S.tripId, it.id); $("dialog").hidden = true; await loadPhotos(true); toast("Deleted. It's in the Drive's bin for 30 days."); }); };
+  };
+  dialog("", () => {}); $("dialog").classList.add("ph-dialog");
+  const obs = new MutationObserver(() => { if ($("dialog").hidden) { $("dialog").classList.remove("ph-dialog"); $("dialogBody").querySelector("video")?.pause(); obs.disconnect(); } });
+  obs.observe($("dialog"), { attributes: true, attributeFilter: ["hidden"] });
+  show();
+}
+function wirePhotos() {
+  $("phFiles").onchange = (e) => { phUpload(e.target.files); e.target.value = ""; };
+  $("phBy").onclick = (e) => { const b = e.target.closest("[data-by]"); if (b) { PH.by = b.dataset.by; renderPhotos(); } };
+  $("phGallery").onclick = (e) => { const t = e.target.closest("[data-mid]"); if (t) phViewer(t.dataset.mid); };
+  const tab = $("tab-photos");
+  tab.ondragover = (e) => { if (PH.data?.drive && (PH.data.drive.trip || PH.data.drive.me)) { e.preventDefault(); tab.classList.add("drop"); } };
+  tab.ondragleave = (e) => { if (!tab.contains(e.relatedTarget)) tab.classList.remove("drop"); };
+  tab.ondrop = (e) => { e.preventDefault(); tab.classList.remove("drop"); if (e.dataTransfer?.files?.length) phUpload(e.dataTransfer.files); };
+}
+
 // ---- Trip tickets: every place the group has been prints a ticket ----
 const TK_COLOR = { beach: "#2b8a9a", sight: "#e8772e", food: "#d4483b", nature: "#2f9e5b", nightlife: "#6b4fc4", shopping: "#c2457a", stay: "#3a6fc4", other: "#5d6369" };
 function ticketsList() {
@@ -433,6 +608,12 @@ async function openTrip(id) {
     await S.store.join(id, name).catch(() => {});
     S.data = await S.store.getTrip(id);
   }
+  const dq = qp.get("drive");
+  if (dq) {
+    S.tab = "photos";
+    history.replaceState(null, "", location.pathname + location.hash);
+    setTimeout(() => toast({ ok: "Google Drive connected. Photos can go in now.", cancelled: "Drive wasn't connected.", noscope: "Tick the box that lets Roamies add files to Drive, then try again.", expired: "That took too long. Try connecting again." }[dq] || "Couldn't connect Google Drive. Try again.", 4200), 400);
+  }
   setTab(S.tab || "home", true);
   render();
   startPolling();
@@ -467,6 +648,7 @@ function render() {
   wirePeople();
   renderMoney();
   renderSettings();
+  if (S.tab === "photos") loadPhotos();
   drawBigMap(false);
   if (S.page?.type === "place") { if (placeById(S.page.id)) renderPlacePage(S.page.id, true); else closePage(); }
   if (S.page?.type === "day") renderDayPage(S.page.day, true);
@@ -2047,7 +2229,8 @@ function wireHome() {
 function setTab(tab, first) {
   S.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
-  for (const t of ["home", "map", "plan", "money", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  for (const t of ["home", "map", "plan", "money", "photos", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  if (tab === "photos") loadPhotos();
   const el = $(`tab-${tab}`);
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
   clearTimeout(setTab.t); setTab.t = setTimeout(() => el.classList.remove("enter"), 900);
@@ -2059,6 +2242,7 @@ function setTab(tab, first) {
 }
 function wireTrip() {
   document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  wirePhotos();
   $("tripSwitch").onclick = () => (location.hash = "");
   $("backHome").onclick = () => (location.hash = "");
   $("shareBtn").onclick = share;

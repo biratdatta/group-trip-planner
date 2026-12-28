@@ -300,6 +300,18 @@
     </div>
   </section>
 
+  <!-- Photos tab -->
+  <section id="tab-photos" class="screen tab" hidden>
+    <header class="head"><div class="head-title static"><small>Everyone's shots</small><b>Photos</b></div></header>
+    <div id="phDrive"></div>
+    <div id="phQueue" class="ph-queue" hidden></div>
+    <div id="phGalleryHead" class="sec-head" hidden><h2 class="h1">Gallery</h2>
+      <div class="seg" id="phBy" role="tablist"><button data-by="day" class="on">By day</button><button data-by="place">By place</button><button data-by="person">By person</button></div>
+    </div>
+    <div id="phGallery"></div>
+    <input id="phFiles" type="file" accept="image/*,video/*" multiple hidden>
+  </section>
+
   <!-- Group tab -->
   <section id="tab-group" class="screen tab" hidden>
     <header class="head"><div class="head-title static"><small>Your group</small><b>People</b></div></header>
@@ -364,6 +376,7 @@
     <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Plan</button>
     <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
+    <button data-tab="photos"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M4 17l4.5-4 3.5 3 3-2.5 5 4"/></svg>Photos</button>
     <button data-tab="group"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="2"/><circle cx="17" cy="7" r="2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>People</button>
     <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5l2 2.6 3.2-.6.9 3.1 3 1.4-1.2 3 1.2 3-3 1.4-.9 3.1-3.2-.6-2 2.6-2-2.6-3.2.6-.9-3.1-3-1.4 1.2-3-1.2-3 3-1.4.9-3.1 3.2.6z"/></svg>Settings</button>
   </nav>

@@ -28,6 +28,14 @@ export class RemoteStore {
   removeMember(id, name) { return call("DELETE", `trips/${id}/members/${encodeURIComponent(name)}`); }
   visit(id, placeId, name) { return call("POST", `trips/${id}/visits`, { placeId, name }); }
   unvisit(id, placeId, name) { return call("DELETE", `trips/${id}/visits/${encodeURIComponent(placeId)}`, { name }); }
+  // Trip photos and videos (stored in a Google Drive)
+  media(id) { return call("GET", `trips/${id}/media`); }
+  startMedia(id, meta) { return call("POST", `trips/${id}/media`, meta); }
+  doneMedia(id, mid, fileId) { return call("POST", `trips/${id}/media/${mid}/done`, { fileId }); }
+  deleteMedia(id, mid) { return call("DELETE", `trips/${id}/media/${mid}`); }
+  setMediaDest(id, dest) { return call("PUT", `trips/${id}/media-dest`, { dest }); }
+  disconnectTripDrive(id) { return call("DELETE", `trips/${id}/drive`); }
+  disconnectMyDrive() { return call("DELETE", "drive/me"); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
   setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
@@ -113,6 +121,7 @@ export class DemoStore {
   async deleteTrip(id) { const db = load(); delete db.trips[id]; save(db); return { ok: true }; }
   visit(id, placeId, name) { return this._with(id, (t) => { t.visits ||= []; if (!t.visits.some((v) => v.place_id === placeId && v.member === name)) t.visits.push({ place_id: placeId, member: name, visited_at: new Date().toISOString() }); }); }
   unvisit(id, placeId, name) { return this._with(id, (t) => { t.visits = (t.visits || []).filter((v) => !(v.place_id === placeId && v.member === name)); }); }
+  async media() { return { demo: true, drive: null, items: [] }; }
   removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
   letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }
   makeOrganizer() { return Promise.reject(new Error("Handing over needs the live app with sign-in.")); }

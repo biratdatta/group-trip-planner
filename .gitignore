@@ -2,3 +2,5 @@ node_modules/
 .wrangler/
 .dev.vars
 Claude outputs/
+
+Set up photos.command
