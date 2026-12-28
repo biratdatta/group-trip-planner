@@ -1363,3 +1363,7 @@ body.landing-on .app{max-width:none!important;height:100dvh!important;border-rad
 .ph-hero svg,.ph-badge svg{stroke-linecap:round}
 #tab-photos .card-soft,#phGalleryHead,#phGallery,#phQueue{max-width:760px}
 @media (max-width:560px){.ph-tools{width:100%}.ph-tools .btn{flex:1}}
+#phGallery>.empty-state{margin-top:18px}
+.ph-ghead .ph-dlall{margin-left:auto;font-size:14px;padding:4px 0}
+.ph-tools{flex-wrap:wrap}
+@media (max-width:560px){.ph-tools .btn{flex:1 1 0;min-width:0;padding:0 10px}}

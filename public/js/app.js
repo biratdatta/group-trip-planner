@@ -121,6 +121,12 @@ async function loadPhotos(force) {
   if (S.tab === "photos") renderPhotos();
 }
 const phUrl = (it, what, big) => `/api/trips/${S.tripId}/media/${it.id}/${what}${big ? "?big=1" : ""}`;
+const phDlUrl = (it) => `/api/trips/${S.tripId}/media/${it.id}/file?dl=1`;
+function phDownload(list) {
+  // One file at a time, a moment apart, so the browser doesn't drop any
+  list.forEach((it, k) => setTimeout(() => { const a = document.createElement("a"); a.href = phDlUrl(it); a.download = it.name || ""; document.body.appendChild(a); a.click(); a.remove(); }, k * 700));
+  if (list.length > 1) toast(`Downloading ${list.length} files. If your browser asks, allow multiple downloads.`, 4200);
+}
 function phDriveCard() {
   const d = PH.data;
   if (!d) return `<div class="card-soft ph-card"><p class="hint">Loading photos…</p></div>`;
@@ -154,7 +160,7 @@ function renderPhotos() {
   const t = S.data.trip;
   const groups = groupMedia(items, PH.by, { places: S.data.places, startDate: t.startDate, days: t.days });
   $("phGallery").innerHTML = items.length
-    ? groups.map((g) => `<div class="ph-group"><div class="ph-ghead">${PH.by === "person" ? avatar(g.label, "xs") : ""}<b>${esc(g.label.replace(" - ", " – "))}</b><span>${g.items.length}</span></div><div class="ph-grid">${g.items.map(phTile).join("")}</div></div>`).join("")
+    ? groups.map((g) => `<div class="ph-group"><div class="ph-ghead">${PH.by === "person" ? avatar(g.label, "xs") : ""}<b>${esc(g.label.replace(" - ", " – "))}</b><span>${g.items.length}</span><button class="link ph-dlall" data-dlgroup="${esc(g.key)}">Download all</button></div><div class="ph-grid">${g.items.map(phTile).join("")}</div></div>`).join("")
     : PH.data?.drive && (PH.data.drive.trip || PH.data.drive.me) ? `<div class="empty-state slim"><b>No photos yet</b>Be the first to add some from the trip.</div>` : "";
   renderQueue();
   const pick = $("phPick"); if (pick) pick.onclick = () => $("phFiles").click();
@@ -254,7 +260,7 @@ function phViewer(mid) {
       <div class="ph-stage">${it.kind === "video" ? `<video src="${phUrl(it, "file")}" controls playsinline preload="metadata" poster="${phUrl(it, "thumb", 1)}"></video>` : `<img src="${phUrl(it, "thumb", 1)}" alt="">`}
         ${items.length > 1 ? `<button class="ph-nav prev" aria-label="Previous">‹</button><button class="ph-nav next" aria-label="Next">›</button>` : ""}</div>
       <div class="ph-info">${avatar(it.uploader, "xs")}<div><b>${esc(it.uploader)}</b><span>${[when, place?.name].filter(Boolean).map(esc).join(" · ")}</span></div>
-        <div class="ph-tools"><a class="btn ghost" href="${phUrl(it, "file")}" target="_blank" rel="noopener">Open full size</a>${canDel ? `<button class="btn ghost danger" id="phDel">Delete</button>` : ""}</div></div></div>`;
+        <div class="ph-tools"><a class="btn ghost" id="phDl" href="${phDlUrl(it)}" download="${esc(it.name || "")}">Download</a><a class="btn ghost" href="${phUrl(it, "file")}" target="_blank" rel="noopener">Open full size</a>${canDel ? `<button class="btn ghost danger" id="phDel">Delete</button>` : ""}</div></div></div>`;
     const nav = (d) => { i = (i + d + items.length) % items.length; show(); };
     $("dialogBody").querySelector(".prev")?.addEventListener("click", () => nav(-1));
     $("dialogBody").querySelector(".next")?.addEventListener("click", () => nav(1));
@@ -269,7 +275,11 @@ function phViewer(mid) {
 function wirePhotos() {
   $("phFiles").onchange = (e) => { phUpload(e.target.files); e.target.value = ""; };
   $("phBy").onclick = (e) => { const b = e.target.closest("[data-by]"); if (b) { PH.by = b.dataset.by; renderPhotos(); } };
-  $("phGallery").onclick = (e) => { const t = e.target.closest("[data-mid]"); if (t) phViewer(t.dataset.mid); };
+  $("phGallery").onclick = (e) => {
+    const g = e.target.closest("[data-dlgroup]");
+    if (g) { const t = S.data.trip; const grp = groupMedia(PH.data.items, PH.by, { places: S.data.places, startDate: t.startDate, days: t.days }).find((x) => x.key === g.dataset.dlgroup); if (grp) phDownload(grp.items); return; }
+    const t = e.target.closest("[data-mid]"); if (t) phViewer(t.dataset.mid);
+  };
   const tab = $("tab-photos");
   tab.ondragover = (e) => { if (PH.data?.drive && (PH.data.drive.trip || PH.data.drive.me)) { e.preventDefault(); tab.classList.add("drop"); } };
   tab.ondragleave = (e) => { if (!tab.contains(e.relatedTarget)) tab.classList.remove("drop"); };

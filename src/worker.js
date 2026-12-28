@@ -786,7 +786,10 @@ async function handleApi(request, env) {
         r = parts[4] === "thumb" ? await fetchThumb(token, m.file_id, url.searchParams.get("big") ? 1600 : 480) : await fetchMedia(token, m.file_id, request.headers.get("range"));
       } catch (e) { return driveErr(e); }
       if (!r || !r.ok && r.status !== 206) return bad("Not available", r ? r.status : 404);
-      const h = new Headers({ "content-type": parts[4] === "thumb" ? (r.headers.get("content-type") || "image/jpeg") : m.mime, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline" });
+      const dl = parts[4] === "file" && url.searchParams.get("dl");
+      const fname = String(m.name || (m.kind + "-" + m.id)).replace(/[\r\n"\\/]/g, "_");
+      const h = new Headers({ "content-type": parts[4] === "thumb" ? (r.headers.get("content-type") || "image/jpeg") : m.mime, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff",
+        "content-disposition": dl ? `attachment; filename="${fname.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(fname)}` : "inline" });
       for (const k of ["content-length", "content-range", "accept-ranges"]) if (r.headers.get(k)) h.set(k, r.headers.get(k));
       return new Response(r.body, { status: r.status, headers: h });
     }
