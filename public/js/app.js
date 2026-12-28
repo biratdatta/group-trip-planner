@@ -671,7 +671,8 @@ function render() {
   $("meAvatar").outerHTML = myPic
     ? `<button class="avatar" id="meAvatar" aria-label="Your settings"><img src="${esc(myPic)}" alt="" referrerpolicy="no-referrer"></button>`
     : `<button class="avatar" id="meAvatar" aria-label="Your settings" style="background:${AV_COLORS[hashStr(S.me) % AV_COLORS.length]}">${esc(initials(S.me))}</button>`;
-  $("meAvatar").onclick = () => setTab("settings");
+  $("meAvatar").onclick = () => setTripTab("tripYou");
+  $("crewBtn").innerHTML = crewHtml();
   renderHome();
   renderPlan();
   renderGroup();
@@ -1687,7 +1688,7 @@ function renderMoney() {
       !expenses.length ? "Add what you spend and Roamies works out who owes whom."
       : mine > 0 ? `You get back <b>${money(mine)}</b>` : mine < 0 ? `You owe <b>${money(-mine)}</b>` : "You're all settled up"}</div>
     ${mine > 0 && cur === "INR" && !myUpi ? `<button class="link upi-nudge" id="upiNudge">Add your UPI ID so friends can pay you in one tap <span>›</span></button>` : ""}`;
-  $("upiNudge")?.addEventListener("click", () => { setTab("settings"); setTimeout(() => $("upiInput")?.focus(), 300); });
+  $("upiNudge")?.addEventListener("click", () => { setTripTab("tripYou"); setTimeout(() => $("upiInput")?.focus(), 400); });
 
   const pays = S.simplify ? settleUp(bal) : pairwiseDebts(expenses);
   const people = moneyPeople();
@@ -2138,7 +2139,7 @@ function renderSettings() {
 async function share() {
   const url = shareUrl();
   if (navigator.share) { try { await navigator.share({ title: S.data.trip.name, text: `Join our trip "${S.data.trip.name}" on ${APP} and vote on places`, url }); return; } catch {} }
-  setTab("group");
+  setTripTab("tripPeople");
   copy(url);
 }
 async function copy(text) {
@@ -2259,7 +2260,8 @@ function wireHome() {
 function setTab(tab, first) {
   S.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
-  for (const t of ["home", "map", "plan", "money", "photos", "group", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  if (tab === "group" || tab === "settings") return setTripTab(tab === "group" ? "tripPeople" : "tripSettings", first);
+  for (const t of ["home", "map", "plan", "money", "photos", "trip"]) $(`tab-${t}`).hidden = t !== tab;
   if (tab === "photos") loadPhotos();
   const el = $(`tab-${tab}`);
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
@@ -2270,8 +2272,28 @@ function setTab(tab, first) {
   }
   if (!first) closePage(true);
 }
+// Open the Trip screen at one of its parts (People, Trip settings, You)
+function setTripTab(part = "tripPeople", first) {
+  if (S.tab !== "trip") setTab("trip", first);
+  const sc = $("tab-trip"), el = $(part);
+  requestAnimationFrame(() => { sc.scrollTo({ top: part === "tripPeople" ? 0 : el.offsetTop - 70, behavior: first ? "auto" : "smooth" }); });
+  markJump(part);
+}
+function markJump(part) { $("tripJump").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.jump === part)); }
+function crewHtml() {
+  const ms = S.data.members || [];
+  return `<span class="crew-faces">${ms.slice(0, 4).map((m) => avatar(m.name, "xs")).join("")}</span><span>${ms.length} ${ms.length === 1 ? "person" : "people"}</span><span class="crew-go">Invite</span>`;
+}
 function wireTrip() {
-  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  $("crewBtn").onclick = () => setTripTab("tripPeople");
+  $("tripJump").onclick = (e) => { const b = e.target.closest("[data-jump]"); if (b) setTripTab(b.dataset.jump); };
+  $("tab-trip").addEventListener("scroll", () => {
+    const sc = $("tab-trip"); let cur = "tripPeople";
+    for (const id of ["tripSettings", "tripYou"]) if ($(id).offsetTop - 120 <= sc.scrollTop) cur = id;
+    if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) cur = "tripYou";
+    markJump(cur);
+  }, { passive: true });
+  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => (b.dataset.tab === "trip" ? setTripTab("tripPeople") : setTab(b.dataset.tab))));
   wirePhotos();
   $("tripSwitch").onclick = () => (location.hash = "");
   $("backHome").onclick = () => (location.hash = "");

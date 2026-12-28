@@ -210,6 +210,7 @@
       <button class="avatar" id="meAvatar" aria-label="Your settings"></button>
     </header>
     <p class="meta" id="tMeta"></p>
+    <button class="crew" id="crewBtn" aria-label="People in this trip"></button>
     <div id="homeToday" class="today-box"></div>
     <div id="ticketsBox" class="tickets-box" hidden>
       <div class="sec-head"><h2 class="h1">Trip tickets</h2><span class="hint" id="ticketsCount" style="margin:0"></span></div>
@@ -312,23 +313,24 @@
     <input id="phFiles" type="file" accept="image/*,video/*" multiple hidden>
   </section>
 
-  <!-- Group tab -->
-  <section id="tab-group" class="screen tab" hidden>
-    <header class="head"><div class="head-title static"><small>Your group</small><b>People</b></div></header>
+  <!-- Trip tab: people, trip settings and your own settings (opened from your picture at the top) -->
+  <section id="tab-trip" class="screen tab" hidden>
+    <header class="head"><div class="head-title static"><small>Everything about this trip</small><b>Trip</b></div></header>
+    <div class="trip-jump-wrap"><div class="seg wide trip-jump" id="tripJump"><button data-jump="tripPeople" class="on">People</button><button data-jump="tripSettings">Trip settings</button><button data-jump="tripYou">You</button></div></div>
+    <div class="trip-part" id="tripPeople">
+      <h2 class="h1 trip-h">People</h2>
     <div class="card-soft">
       <h2 class="h2">Invite friends</h2>
       <p class="hint">Send this link. Anyone with it can add places and vote.</p>
       <div class="copy-row"><input id="shareLink" class="pill-input plain" readonly><button id="copyLink" class="btn orange">Copy</button></div>
     </div>
-    <div class="sec-head"><h2 class="h1">Who's in</h2></div>
+    <h3 class="trip-sub">Who's in</h3>
     <ul id="memberList" class="members"></ul>
     <div id="removedBox"></div>
-  </section>
-
-  <!-- Settings tab -->
-  <section id="tab-settings" class="screen tab" hidden>
-    <header class="head"><div class="head-title static"><small>This trip</small><b>Settings</b></div></header>
-    <div class="card-soft">
+    </div>
+    <div class="trip-part" id="tripSettings">
+      <h2 class="h1 trip-h">Trip settings</h2>
+      <div class="card-soft">
       <p id="settingsOrgNote" class="org-note" hidden></p>
       <form id="settingsForm" autocomplete="off">
         <label>Trip name <input id="sName" maxlength="80"></label>
@@ -351,7 +353,15 @@
         <button class="btn orange" type="submit">Save changes</button>
       </form>
     </div>
-    <div class="card-soft row-between">
+      <div class="card-soft danger-card">
+      <h2 class="h2">Leave or delete</h2>
+      <p class="hint" id="dangerHint"></p>
+      <div class="danger-row"><button id="leaveTrip" class="btn ghost">Leave trip</button><button id="deleteTrip" class="btn danger">Delete trip</button></div>
+    </div>
+    </div>
+    <div class="trip-part" id="tripYou">
+      <h2 class="h1 trip-h">Your settings</h2>
+      <div class="card-soft row-between">
       <div><small class="hint">You're voting as</small><b id="meName" class="big-name"></b></div>
       <button id="renameMe" class="btn ghost">Change</button>
       <button id="signOutBtn" class="btn ghost" hidden>Sign out</button>
@@ -361,13 +371,9 @@
       <p class="hint">Add your UPI ID so friends who owe you can pay in one tap from GPay, PhonePe or Paytm. Only people in this trip can see it.</p>
       <form id="upiForm" class="copy-row" autocomplete="off"><input id="upiInput" class="pill-input plain" placeholder="yourname@okaxis" maxlength="100" inputmode="email"><button class="btn orange" type="submit">Save</button></form>
     </div>
-    <div class="card-soft danger-card">
-      <h2 class="h2">Leave or delete</h2>
-      <p class="hint" id="dangerHint"></p>
-      <div class="danger-row"><button id="leaveTrip" class="btn ghost">Leave trip</button><button id="deleteTrip" class="btn danger">Delete trip</button></div>
-    </div>
-    <button id="backHome" class="btn ghost big">All my trips</button>
+      <button id="backHome" class="btn ghost big">All my trips</button>
     <p class="hint legal-links"><a href="privacy.html" target="_blank">Privacy policy</a> · <a href="terms.html" target="_blank">Terms of service</a></p>
+    </div>
   </section>
 
   <nav class="tabs" role="tablist">
@@ -375,10 +381,9 @@
     <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 5l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
     <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7.5c4 1 9 1 9 4.5s-10 1-10 5 4 1.5 8.5 1.5"/></svg>Map</button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Plan</button>
-    <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
     <button data-tab="photos"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M4 17l4.5-4 3.5 3 3-2.5 5 4"/></svg>Photos</button>
-    <button data-tab="group"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="2"/><circle cx="17" cy="7" r="2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>People</button>
-    <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5l2 2.6 3.2-.6.9 3.1 3 1.4-1.2 3 1.2 3-3 1.4-.9 3.1-3.2-.6-2 2.6-2-2.6-3.2.6-.9-3.1-3-1.4 1.2-3-1.2-3 3-1.4.9-3.1 3.2.6z"/></svg>Settings</button>
+    <button data-tab="money"><svg viewBox="0 0 24 24"><path d="M4 7.5h15a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 20H5.5A1.5 1.5 0 0 1 4 18.5zM4 7.5l11.5-3.3v3.3M16.5 14h.01"/></svg>Money</button>
+    <button data-tab="trip" class="desk-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c0-3.2 2.5-5.3 5.5-5.3s5.5 2.1 5.5 5.3"/><path d="M15.5 6a3 3 0 0 1 0 5.6M17.5 14.4c1.8.6 3 2.4 3 5.1"/></svg>Trip</button>
   </nav>
 </div>
 
