@@ -1772,3 +1772,52 @@ html[data-theme="dark"] .landing{--c-257a43:#257a43;--c-2b5566:#2b5566;--c-2c4a4
 .fs-foot{position:sticky;bottom:-26px;background:var(--card);padding:16px 0 4px;margin-top:10px}
 .fs-foot .btn{width:100%}
 #planDocs .empty-state{margin-top:16px}
+
+/* ---- Weather strip, rain swap card, plan from where I am ---- */
+.wx-strip{display:flex;align-items:center;gap:14px;width:100%;margin-top:14px;border:0;background:linear-gradient(135deg,var(--c-e6f0fb,#e6f0fb),var(--soft));border-radius:20px;padding:10px 12px 10px 14px;font:inherit;color:inherit;text-align:left;cursor:pointer;overflow:hidden}
+.wx-now{display:flex;align-items:center;gap:8px;flex:none}
+.wx-now svg{width:34px;height:34px;flex:none}
+.wx-now b{display:block;font-size:16px;white-space:nowrap}
+.wx-now small{display:block;color:var(--mute);font-size:12.5px;white-space:nowrap}
+.wx-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1;justify-content:flex-end}
+.wx-chips::-webkit-scrollbar{display:none}
+.wx-chip{flex:none;display:flex;flex-direction:column;align-items:center;background:var(--card);border-radius:14px;padding:5px 9px;min-width:62px;line-height:1.15}
+.wx-chip svg{width:22px;height:22px;margin:2px 0}
+.wx-chip b{font-size:14px}
+.wx-chip small{font-size:11px;color:var(--mute);white-space:nowrap}
+.wx-chip.wet{background:var(--c-e6f0fb,#e6f0fb);box-shadow:inset 0 0 0 1.5px #2f6fe455}
+.wx-chip.wet small:last-child{color:#2f6fe4;font-weight:600}
+.wx-later{flex:1;color:var(--mute);font-size:13px;text-align:right}
+@media (max-width:560px){.wx-strip{flex-direction:column;align-items:stretch;gap:8px}.wx-chips{justify-content:flex-start}}
+.wx-hours{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.wx-hours span{flex:none;display:flex;flex-direction:column;align-items:center;background:var(--soft);border-radius:12px;padding:6px 8px;min-width:54px;line-height:1.2}
+.wx-hours span.wet{background:var(--c-e6f0fb,#e6f0fb)}
+.wx-hours svg{width:22px;height:22px}
+.wx-hours small{font-size:11px;color:var(--mute)}
+.wx-hours b{font-size:13.5px}
+.wx-days{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:6px}
+.wx-days li{display:flex;align-items:center;gap:10px;background:var(--soft);border-radius:14px;padding:8px 12px;font-size:14.5px}
+.wx-days li.wet{background:var(--c-e6f0fb,#e6f0fb)}
+.wx-days svg{width:28px;height:28px;flex:none}
+.wx-d{width:96px;flex:none;display:flex;flex-direction:column}
+.wx-d small,.wx-days li>small{color:var(--mute);font-size:12px}
+.wx-r{color:var(--mute);font-size:13px;white-space:nowrap}
+.wx-days li.wet .wx-r{color:#2f6fe4;font-weight:600}
+.rain-card{margin-top:12px;background:var(--c-e6f0fb,#e6f0fb);border-radius:20px;padding:14px}
+.rain-top{display:flex;gap:12px;align-items:flex-start}
+.rain-ic svg{width:34px;height:34px}
+.rain-top b{display:block;font-size:15.5px;margin-bottom:3px}
+.rain-top span{font-size:14px;color:var(--c-41474d,#41474d)}
+.rain-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 0 46px}
+.rain-acts .btn{min-height:40px;font-size:14.5px}
+.rain-acts .btn.ghost{background:var(--card)}
+.rain-acts .hint{margin:0}
+.here-line{display:block;font-size:14.5px;margin:8px 0 0;line-height:1.45}
+.here-line svg{width:15px;height:15px;fill:var(--orange);vertical-align:-2px;margin-right:4px}
+.here-btn svg{width:16px;height:16px;fill:currentColor}
+.replan-list{list-style:none;margin:10px 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.replan-list li{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:14px;padding:10px 12px}
+.replan-list b{display:block;font-size:15px}
+.replan-list small{color:var(--mute);font-size:12.5px}
+.rp-t{flex:none;width:68px;font-weight:700;font-variant-numeric:tabular-nums}
+html[data-theme="dark"] .wx-strip{background:linear-gradient(135deg,#1a2434,var(--soft))}

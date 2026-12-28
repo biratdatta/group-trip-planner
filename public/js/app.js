@@ -222,6 +222,247 @@ function menuBox(title, options) {
   });
 }
 
+// ---- Weather strip, "plan from where I am", and one-tap rain swaps ----
+const WX_KIND = (c) => (c <= 1 ? "sun" : c <= 3 ? "cloud" : c <= 48 ? "fog" : c <= 67 || (c >= 80 && c <= 82) ? "rain" : c <= 86 ? "snow" : "storm");
+const WX_WORD = { sun: "Sunny", cloud: "Cloudy", fog: "Foggy", rain: "Rain", snow: "Snow", storm: "Storms" };
+const OUTDOOR_CATS = ["beach", "nature"];
+// Outdoors: beaches and nature, plus sights like forts, viewpoints, falls and parks
+const isOutdoor = (p) => OUTDOOR_CATS.includes(p.category) || /\b(fort|viewpoint|view point|falls|waterfall|lake|park|garden|hill|trek|island|point|lighthouse|cliff|dam)\b/i.test(p.name);
+// Good to move into a rainy slot: indoor sights, shops, other. Never meals or nightlife (they're tied to their time).
+const swappableIndoor = (p) => !isOutdoor(p) && ["sight", "shopping", "other"].includes(p.category || "other");
+const DAYLIGHT_END = 18 * 60 + 30;
+const isoDay = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+function tripDayIso(i) { const [y, m, d] = S.data.trip.startDate.split("-").map(Number); return isoDay(new Date(y, m - 1, d + i)); }
+const wxLoc = () => { const t = S.data.trip; return t.base || (t.center && { lat: t.center[0], lon: t.center[1] }) || null; };
+const hh12 = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+
+// One forecast per trip, kept for 30 minutes: current, 16 days, and hour by hour
+async function loadForecast() {
+  const loc = wxLoc();
+  if (!loc || S.store.demo && !window.WX_TEST) return null;
+  const key = `${S.tripId}|${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`;
+  if (S.fc?.key === key && Date.now() - S.fc.at < 30 * 60000) return S.fc.data;
+  if (S.fcP?.key === key) return S.fcP.p;
+  const p = (async () => {
+    try {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=16&timezone=auto`);
+      if (!r.ok) throw new Error("weather");
+      const d = await r.json();
+      const data = {
+        now: d.current ? { temp: Math.round(d.current.temperature_2m), kind: WX_KIND(d.current.weather_code), time: d.current.time } : null,
+        days: (d.daily?.time || []).map((t, i) => ({ date: t, kind: WX_KIND(d.daily.weather_code[i]), max: Math.round(d.daily.temperature_2m_max[i]), min: Math.round(d.daily.temperature_2m_min[i]), rain: d.daily.precipitation_probability_max[i] ?? null })),
+        hours: (d.hourly?.time || []).map((t, i) => ({ date: t.slice(0, 10), h: +t.slice(11, 13), temp: Math.round(d.hourly.temperature_2m[i]), rain: d.hourly.precipitation_probability[i] ?? 0, kind: WX_KIND(d.hourly.weather_code[i]) })),
+      };
+      S.fc = { key, at: Date.now(), data };
+      return data;
+    } catch { S.fc = { key, at: Date.now() - 25 * 60000, data: null }; return null; }
+    finally { S.fcP = null; }
+  })();
+  S.fcP = { key, p };
+  return p;
+}
+// The days the strip shows: the trip's days if they're in the forecast, else the next few days
+function wxDays(fc) {
+  const t = S.data.trip;
+  if (t.startDate) {
+    const trip = Array.from({ length: t.days }, (_, i) => ({ i, date: tripDayIso(i) }));
+    const today = isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date());
+    if (trip[trip.length - 1].date < today) return { mode: "over", list: [] };
+    const have = trip.map((x) => ({ ...x, f: fc.days.find((d) => d.date === x.date) })).filter((x) => x.f && x.date >= today);
+    if (have.length) return { mode: "trip", list: have };
+    return { mode: "later", list: [], first: trip[0].date };
+  }
+  return { mode: "next", list: fc.days.slice(0, 5).map((f) => ({ date: f.date, f })) };
+}
+const dayShort = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+function renderWxStrip() {
+  const box = $("wxStrip"); if (!box) return;
+  const fc = S.fc?.data;
+  if (!fc) { box.innerHTML = ""; loadForecast().then((d) => { if (d && S.tab === "home") { renderWxStrip(); renderRainSwaps(); } }); return; }
+  const v = wxDays(fc);
+  if (v.mode === "over" || !fc.now) { box.innerHTML = ""; return; }
+  const place = S.data.trip.destination.split(",")[0];
+  const chips = v.list.slice(0, 7).map((x) => `<span class="wx-chip${(x.f.rain ?? 0) >= 60 ? " wet" : ""}">${x.i != null ? `<small>Day ${x.i + 1}</small>` : ""}<small>${esc(dayShort(x.date))}</small>${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${(x.f.rain ?? 0) >= 30 ? `${x.f.rain}% rain` : `${x.f.min}° low`}</small></span>`).join("");
+  box.innerHTML = `<button class="wx-strip" id="wxOpen" aria-label="Weather forecast">
+    <span class="wx-now">${WX_ICON[fc.now.kind] || WX_ICON.sun}<span><b>${fc.now.temp}° ${WX_WORD[fc.now.kind]}</b><small>in ${esc(place)} now</small></span></span>
+    ${chips ? `<span class="wx-chips">${chips}</span>` : `<span class="wx-later">${v.mode === "later" ? `Forecast for your trip shows about 2 weeks before ${esc(new Date(v.first + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }))}` : ""}</span>`}
+  </button>`;
+  $("wxOpen").onclick = openForecast;
+}
+function openForecast() {
+  const fc = S.fc?.data; if (!fc) return;
+  const v = wxDays(fc);
+  const list = v.list.length ? v.list : fc.days.slice(0, 7).map((f) => ({ date: f.date, f }));
+  const today = isoDay(new Date());
+  const hours = fc.hours.filter((h) => h.date === (v.mode === "trip" && v.list[0] ? v.list[0].date : today) && h.h >= 7 && h.h <= 22);
+  dialog(`<h2 class="h2">Weather in ${esc(S.data.trip.destination.split(",")[0])}</h2>
+    ${hours.length ? `<p class="fs-lbl">${v.mode === "trip" && v.list[0].date !== today ? esc(dayShort(v.list[0].date)) : "Today"}, hour by hour</p><div class="wx-hours">${hours.map((h) => `<span class="${h.rain >= 60 ? "wet" : ""}"><small>${esc(hh12(h.h))}</small>${WX_ICON[h.kind] || WX_ICON.sun}<b>${h.temp}°</b><small>${h.rain}%</small></span>`).join("")}</div>` : ""}
+    <p class="fs-lbl">${v.mode === "trip" ? "Your trip days" : "Next days"}</p>
+    <ul class="wx-days">${list.map((x) => `<li class="${(x.f.rain ?? 0) >= 60 ? "wet" : ""}"><span class="wx-d"><b>${x.i != null ? `Day ${x.i + 1}` : esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long" }))}</b><small>${esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}</small></span>${WX_ICON[x.f.kind] || WX_ICON.sun}<span class="grow">${WX_WORD[x.f.kind]}</span><span class="wx-r">${x.f.rain ?? "–"}% rain</span><b>${x.f.max}°</b><small>${x.f.min}°</small></li>`).join("")}</ul>
+    <p class="hint">From Open-Meteo, for ${esc(S.data.trip.base ? S.data.trip.base.name : S.data.trip.destination)}.</p>
+    <div class="dlg-actions"><button class="btn ghost" id="wxClose">Done</button></div>`, (close) => ($("wxClose").onclick = close));
+}
+
+// ---- One-tap rain swaps within a day: an outdoor stop in rainy hours trades places with an indoor one ----
+const rainKeepKey = () => `gtp-rainkeep-${S.tripId}`;
+function rainIn(fcHours, date, startMin, dur) {
+  const from = Math.floor(startMin / 60), to = Math.floor((startMin + Math.max(dur || 60, 30) - 1) / 60);
+  let max = 0; for (const h of fcHours) if (h.date === date && h.h >= from && h.h <= to) max = Math.max(max, h.rain);
+  return max;
+}
+function rainBlock(fcHours, date, aroundMin) {
+  const wet = fcHours.filter((h) => h.date === date && h.rain >= 60 && h.h >= 7 && h.h <= 22).map((h) => h.h);
+  if (!wet.length) return null;
+  const h0 = Math.floor(aroundMin / 60); let a = h0, b = h0;
+  while (wet.includes(a - 1)) a--; while (wet.includes(b + 1)) b++;
+  if (!wet.includes(h0)) { a = wet[0]; b = wet[wet.length - 1]; }
+  return `${hh12(a)}–${hh12(b + 1)}`;
+}
+function rainSwaps() {
+  const fc = S.fc?.data, t = S.data.trip;
+  if (!fc || !t.plan || !t.startDate) return [];
+  const keep = new Set(ls.get(rainKeepKey(), []) || []);
+  const today = isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date());
+  const out = [];
+  t.plan.days.forEach((d, di) => {
+    const date = tripDayIso(di);
+    if (date < today || !fc.hours.some((h) => h.date === date)) return;
+    const items = dayItems(d, di);
+    const opts = { base: endsFor(di).start, window: winFor(di), prefs: prefsNow(), locOf: placeById, travel: travelFn() };
+    const nowM = date === today ? nowMin() : -1;
+    items.forEach((w, wi) => {
+      const wp = w.type === "place" && placeById(w.placeId);
+      if (!wp || w.locked || !isOutdoor(wp) || w.start <= nowM) return;
+      const r = rainIn(fc.hours, date, w.start, w.dur);
+      if (r < 60 || keep.has(`${date}|${w.placeId}`)) return;
+      let best = null;
+      items.forEach((c, ci) => {
+        const cp = c.type === "place" && placeById(c.placeId);
+        if (!cp || ci === wi || c.locked || !swappableIndoor(cp) || c.start <= nowM) return;
+        const arr = items.map((x) => ({ ...x }));
+        [arr[wi], arr[ci]] = [arr[ci], arr[wi]];
+        const re = recomputeTimes(arr, opts);
+        const nw = re.find((x) => x.placeId === w.placeId), nc = re.find((x) => x.placeId === c.placeId);
+        const nr = rainIn(fc.hours, date, nw.start, nw.dur);
+        if (nr >= 40 || nw.start < 7 * 60 || nw.start + (nw.dur || 60) > DAYLIGHT_END) return;
+        if (!best || nr < best.nr) best = { c, cp, nr, newItems: re, nw, nc };
+      });
+      // No good swap? Try moving the outdoor stop earlier or later, as long as meals barely move
+      if (!best) {
+        const mealsOk = (re) => items.every((x) => { const p0 = x.type === "place" && placeById(x.placeId); if (!p0 || p0.category !== "food") return true; const y = re.find((z) => z.id === x.id); return !y || Math.abs(y.start - x.start) <= 60; });
+        items.forEach((_, ti) => {
+          if (ti === wi || items[ti].locked || items[ti].start <= nowM) return;
+          const arr = items.map((x) => ({ ...x })); const [mv] = arr.splice(wi, 1); arr.splice(ti, 0, mv);
+          const re = recomputeTimes(arr, opts);
+          const nw = re.find((x) => x.id === w.id);
+          const nr = rainIn(fc.hours, date, nw.start, nw.dur);
+          if (nr >= 40 || nw.start < 7 * 60 || nw.start + (nw.dur || 60) > DAYLIGHT_END || !mealsOk(re)) return;
+          if (!best || nr < best.nr || (nr === best.nr && Math.abs(nw.start - w.start) < Math.abs(best.nw.start - w.start))) best = { move: true, nr, newItems: re, nw };
+        });
+      }
+      out.push({ di, date, w, wp, r, block: rainBlock(fc.hours, date, w.start), ...(best || { none: true }) });
+    });
+  });
+  return out.slice(0, 2);
+}
+function rainSwapHtml(s) {
+  if (s.move || s.none) {
+    const dayW = s.date === isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date()) ? "today" : `on Day ${s.di + 1}`;
+    return `<div class="rain-card" data-rs="${s.di}|${esc(s.w.placeId)}|${s.move ? "move" : "none"}">
+      <div class="rain-top"><span class="rain-ic">${WX_ICON.rain}</span><div class="grow"><b>Rain likely ${esc(s.block || "")} ${dayW}</b>
+      <span>${esc(s.wp.name)} is planned at ${fromMin(s.w.start)} (${s.r}% rain). ${s.move ? `Move it to ${fromMin(s.nw.start)}, when it looks dry?` : "Think about going earlier, or keep an indoor backup in mind."}</span></div></div>
+      <div class="rain-acts">${s.move && isOrg() ? `<button class="btn orange" data-rsgo>Move it to ${fromMin(s.nw.start)}</button><button class="btn ghost" data-rskeep>Keep it</button>` : `${s.move ? `<span class="hint">An organizer can move it.</span>` : ""}<button class="btn ghost" data-rskeep>Got it</button>`}</div>
+    </div>`;
+  }
+  const day = `${s.date === isoDay(qp.get("today") ? new Date(qp.get("today") + "T12:00:00") : new Date()) ? "today" : `on Day ${s.di + 1}`}`;
+  return `<div class="rain-card" data-rs="${s.di}|${esc(s.w.placeId)}|${esc(s.c.placeId)}">
+    <div class="rain-top"><span class="rain-ic">${WX_ICON.rain}</span><div class="grow"><b>Rain likely ${esc(s.block || "")} ${day}</b>
+    <span>${esc(s.wp.name)} is planned at ${fromMin(s.w.start)} (${s.r}% rain). Swap it with ${esc(s.cp.name)}? Then ${esc(s.wp.name)} is at ${fromMin(s.nw.start)} and ${esc(s.cp.name)} at ${fromMin(s.nc.start)}.</span></div></div>
+    <div class="rain-acts">${isOrg() ? `<button class="btn orange" data-rsgo>Swap them</button><button class="btn ghost" data-rskeep>Keep it</button>` : `<span class="hint">An organizer can swap them.</span><button class="btn ghost" data-rskeep>Got it</button>`}</div>
+  </div>`;
+}
+function renderRainSwaps() {
+  const list = rainSwaps();
+  for (const id of ["wxAlert", "wxSwapPlan"]) {
+    const box = $(id); if (!box) continue;
+    box.innerHTML = list.map(rainSwapHtml).join("");
+    box.querySelectorAll("[data-rs]").forEach((card) => {
+      const [di, wid, cid] = card.dataset.rs.split("|");
+      const s = list.find((x) => x.di === +di && x.w.placeId === wid && (x.c ? x.c.placeId === cid : (x.move ? "move" : "none") === cid));
+      if (!s) return;
+      card.querySelector("[data-rsgo]")?.addEventListener("click", () => {
+        const plan = structuredClone(S.data.trip.plan);
+        plan.days[s.di].items = s.newItems;
+        savePlan(plan, s.move ? `Moved ${s.wp.name} to ${fromMin(s.nw.start)}` : `Swapped ${s.wp.name} and ${s.cp.name}`);
+      });
+      card.querySelector("[data-rskeep]")?.addEventListener("click", () => {
+        const k = new Set(ls.get(rainKeepKey(), []) || []); k.add(`${s.date}|${s.w.placeId}`); ls.set(rainKeepKey(), [...k]);
+        renderRainSwaps();
+      });
+    });
+  }
+}
+
+// ---- Plan from where I am (only on trip days; your location stays on this phone) ----
+function hereLine(next) {
+  if (!S.here) return "";
+  const p = next?.type === "place" ? placeById(next.placeId) : null;
+  if (!p) return "";
+  const km = haversineKm(S.here, p) * (prefsNow().mode === "walk" ? 1.25 : 1.35);
+  const min = travelMinutes(S.here, p, prefsNow().mode);
+  return `<p class="here-line">${I.pin}You're <b>${km < 1 ? `${Math.round(km * 1000)} m` : `${km < 10 ? km.toFixed(1) : Math.round(km)} km`}</b> from ${esc(p.name)}, about <b>${fmtDur(Math.max(min, 1))}</b> away.</p>`;
+}
+function getHere() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error("This browser can't find your location"));
+    navigator.geolocation.getCurrentPosition((pos) => { S.here = { lat: pos.coords.latitude, lon: pos.coords.longitude, at: Date.now(), name: "Where you are" }; res(S.here); },
+      (e) => rej(new Error(e.code === 1 ? "Location is blocked for Roamies. Allow it in your browser settings." : "Couldn't find your location. Try again outside or with Wi-Fi on.")),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
+async function useHere(btn) {
+  await busy(btn, async () => { await getHere(); renderHome(); renderPlan(); toast("Got your location. It stays on this phone."); });
+}
+function nearMe() {
+  if (!S.here) return;
+  const rows = S.data.places.filter((p) => p.category !== "stay").map((p) => ({ p, t: tally(p.id, S.data.votes), km: haversineKm(S.here, p) * 1.3, min: travelMinutes(S.here, p, prefsNow().mode) })).sort((a, b) => a.km - b.km).slice(0, 10);
+  dialog(`<h2 class="h2">Near you now</h2><p class="hint">The trip's places, closest first.</p>
+    <ul class="pd-list">${rows.map(({ p, t, km, min }) => { const di = planDayOf(p.id); return `<li><button class="pd-row" data-near="${esc(p.id)}"><span class="pd-art">${placeArt(p)}</span><span class="grow"><b>${esc(p.name)}</b><small>${km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 1 : 0)} km`} · ${fmtDur(Math.max(min, 1))}${di != null ? ` · Day ${di + 1}` : ""}</small></span><span class="pill ${t.status}">${statusWord(t.status)}</span></button></li>`; }).join("")}</ul>
+    <div class="dlg-actions"><button class="btn ghost" id="nmClose">Done</button></div>`, (close) => {
+    $("nmClose").onclick = close;
+    $("dialogBody").querySelectorAll("[data-near]").forEach((b) => (b.onclick = () => { close(); openPlace(b.dataset.near); }));
+  });
+}
+// Re-order what's left of today so it starts from where you are, with short hops
+function replanFromHere() {
+  const di = tripDayIndex(); if (di == null || !S.here) return;
+  const plan = structuredClone(S.data.trip.plan);
+  const items = dayItems(plan.days[di], di).map((x) => ({ ...x }));
+  const now = nowMin();
+  const idx = items.findIndex((i) => i.start > now);
+  if (idx < 0) return toast("Nothing left to re-plan today.");
+  const head = items.slice(0, idx), rest = items.slice(idx);
+  // Meals, your own items and locked times stay where they are; the places between them are re-ordered,
+  // nearest next stop each time, starting from you (then from each meal stop)
+  const movableAt = (x) => x.type === "place" && !x.locked && placeById(x.placeId) && placeById(x.placeId).category !== "food";
+  if (!rest.some(movableAt)) return toast("Nothing left to re-plan today.");
+  const newRest = []; let from = S.here, seg = [];
+  const flush = () => { while (seg.length) { seg.sort((a, b) => haversineKm(from, placeById(a.placeId)) - haversineKm(from, placeById(b.placeId))); const n = seg.shift(); newRest.push(n); from = placeById(n.placeId); } };
+  for (const x of rest) { if (movableAt(x)) seg.push(x); else { flush(); newRest.push(x); if (x.type === "place" && placeById(x.placeId)) from = placeById(x.placeId); } }
+  flush();
+  const timed = recomputeTimes(newRest, { base: S.here, window: { start: now, end: winFor(di).end }, prefs: prefsNow(), locOf: placeById, travel: travelFn() });
+  const all = head.concat(timed);
+  const before = dayEnd(items), after = dayEnd(all);
+  dialog(`<h2 class="h2">Rest of today, from where you are</h2>
+    <p class="hint">Closest stop first, then the next closest. Meals, your own items and locked times stay put.</p>
+    <ol class="replan-list">${timed.map((it) => `<li><span class="rp-t">${fromMin(it.start)}</span><span class="grow"><b>${esc(itemName(it))}</b>${it.travel ? `<small>${fmtDur(it.travel)} to get there</small>` : ""}</span></li>`).join("")}</ol>
+    <p class="hint">Back by ${fromMin(after)}${after < before ? ` · ${fmtDur(before - after)} sooner than now` : after > before ? ` · ${fmtDur(after - before)} later than planned` : ""}.</p>
+    <div class="dlg-actions"><button class="btn ghost" id="rpCancel">Cancel</button><button class="btn orange" id="rpGo">Use this order</button></div>`, (close) => {
+    $("rpCancel").onclick = close;
+    $("rpGo").onclick = () => { close(); plan.days[di].items = all; savePlan(plan, "Today now starts from where you are"); };
+  });
+}
+
 // ---- Trip documents (in the trip's Google Drive) ----
 const DOC_ICON = {
   tickets: '<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.5a2.5 2.5 0 0 0 0 5V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.5a2.5 2.5 0 0 0 0-5z"/><path d="M14.5 6v12" stroke-dasharray="2 2.4"/></svg>',
@@ -1392,6 +1633,7 @@ const CAT_ORDER = ["all", "beach", "food", "sight", "nature", "nightlife", "shop
 function renderHome() {
   const { places, votes } = S.data;
   $("homeToday").innerHTML = todayCardHtml(); wireToday($("homeToday"));
+  renderWxStrip(); renderRainSwaps();
   const tks = ticketsList();
   $("ticketsBox").hidden = !tks.length;
   if (tks.length) {
@@ -1771,15 +2013,20 @@ function todayCardHtml() {
     ${cur ? `<p class="today-now">Now: <b>${esc(itemName(cur))}</b> until ${fromMin(cur.start + cur.dur)}</p>` : ""}
     ${next ? `<p class="today-next">Next: <b>${esc(itemName(next))}</b> at ${fromMin(next.start)}${next.travel ? ` · leave by <b class="${late ? "neg" : ""}">${fromMin(leave)}</b>${late ? " (running late)" : ""}` : ""}</p>`
       : `<p class="today-next">${items.length ? "That's everything for today." : "Nothing planned today."}</p>`}
+    ${hereLine(next)}
     <div class="today-acts">
       ${nextPlace ? `<a class="btn orange" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [nextPlace]))}">${I.route}Go to ${esc(nextPlace.name)}</a>` : ""}
       <button class="btn ghost" data-open-day="${di}">See today</button>
       ${isOrg() && next ? `<button class="btn ghost late-btn">Running late?</button>` : ""}
+      ${S.here ? `<button class="btn ghost" data-near-me>What's near me</button>${isOrg() && next ? `<button class="btn ghost" data-replan>Re-plan from here</button>` : ""}` : `<button class="btn ghost here-btn" data-here>${I.pin}Use my location</button>`}
     </div></div>`;
 }
 function wireToday(root) {
   root.querySelectorAll("[data-open-day]").forEach((b) => (b.onclick = () => openDay(+b.dataset.openDay)));
   root.querySelector(".late-btn")?.addEventListener("click", runningLate);
+  root.querySelector("[data-here]")?.addEventListener("click", (e) => useHere(e.currentTarget));
+  root.querySelector("[data-near-me]")?.addEventListener("click", nearMe);
+  root.querySelector("[data-replan]")?.addEventListener("click", replanFromHere);
 }
 function runningLate() {
   const di = tripDayIndex(); if (di == null) return;
@@ -1858,6 +2105,7 @@ function renderPlan() {
   $("tab-plan").classList.toggle("stay-editing", editingStay);
   $("inclUndecided").checked = !!trip.plan?.includeUndecided;
   $("todayBox").innerHTML = todayCardHtml(); wireToday($("todayBox"));
+  if (S.fc?.data) renderRainSwaps(); else loadForecast().then((d) => d && renderRainSwaps());
   $("prefsBox").innerHTML = `<div class="prefs-sum"><div><small>How you travel</small><b>${esc({ relaxed: "Relaxed", normal: "Normal pace", packed: "Packed" }[pr.pace])} · ${esc(pr.start)}–${esc(pr.end)} · ${esc(MODE_LABEL[pr.mode])}</b>
       <span>${pr.shortEnds ? "Shorter first and last day" : "Full first and last day"}${pr.breakAfternoon ? " · afternoon break" : ""}${Object.keys(pr.pins).length ? ` · ${Object.keys(pr.pins).length} pinned` : ""}${Object.keys(pr.themes).length ? ` · ${Object.keys(pr.themes).length} themed day${Object.keys(pr.themes).length > 1 ? "s" : ""}` : ""}</span></div>
       ${isOrg() ? `<button class="btn ghost" id="prefsEdit">Change</button>` : ""}</div>`;
