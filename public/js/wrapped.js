@@ -193,13 +193,13 @@ function money(d) {
   return c;
 }
 
-function awards(d) {
+function awards(d, list = d.awards, title = "The crew awards") {
   const c = canvas(), g = c.getContext("2d");
   g.fillStyle = "#fff3d6"; g.fillRect(0, 0, W, H);
   confetti(g, 45, ["#d4a017", ORANGE, "#c9574a", "#2b8a9a"]);
-  header(g, "The crew awards", false);
+  header(g, title, false);
   let y = 360;
-  for (const a of d.awards.slice(0, 5)) {
+  for (const a of list.slice(0, 5)) {
     g.fillStyle = "#fff"; rr(g, 90, y, W - 180, 230, 46); g.fill();
     g.fillStyle = a.color; g.beginPath(); g.arc(200, y + 115, 66, 0, 7); g.fill();
     font(g, 60, 800); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText((a.name || "?")[0].toUpperCase(), 200, y + 136); g.textAlign = "left";
@@ -234,6 +234,7 @@ export function drawWrapped(d) {
   if (d.loved) slides.push(favourite(d));
   if (d.money) slides.push(money(d));
   if (d.awards.length) slides.push(awards(d));
+  if (d.voted?.length) slides.push(awards(d, d.voted, "Voted by the crew"));
   slides.push(end(d));
   return slides;
 }

@@ -302,6 +302,7 @@
     <div id="wxStrip"></div>
     <div id="wxAlert"></div>
     <div id="homeToday" class="today-box"></div>
+    <div id="gameBanner"></div>
     <div id="pollsBox" class="polls-box"></div>
     <div id="ticketsBox" class="tickets-box" hidden>
       <div class="sec-head"><h2 class="h1">Trip tickets</h2><span class="hint" id="ticketsCount" style="margin:0"></span></div>
@@ -395,6 +396,7 @@
       <div class="money-sum" id="moneySum"></div>
       <button id="addExpense" class="btn orange big"><svg class="ti btn-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5l0 14"/> <path d="M5 12l14 0"/></svg>Add an expense</button>
       <button id="scanExpense" class="btn ghost big scan-quick"><svg class="ti btn-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/> <path d="M3 7v-2a2 2 0 0 1 2 -2h2"/> <path d="M3 17v2a2 2 0 0 0 2 2h2"/> <path d="M17 3h2a2 2 0 0 1 2 2v2"/> <path d="M17 21h2a2 2 0 0 0 2 -2v-2"/></svg>Scan a bill</button>
+      <button id="guessBill" class="link guess-link" type="button"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2m4 -14h6m-6 4h6m-2 4h2"/></svg>Waiting for a bill? Play Guess the bill</button>
       <div id="settleBox"></div>
     </div>
     <div class="money-main">
@@ -406,13 +408,18 @@
 
   <!-- Photos tab -->
   <section id="tab-photos" class="screen tab" hidden>
-    <header class="head"><div class="head-title static"><small>Everyone's shots</small><b>Photos</b></div></header>
+    <header class="head"><div class="head-title static"><small>Photos and games</small><b>Fun</b></div></header>
+    <div class="seg wide fun-switch" id="funSwitch" role="tablist" aria-label="Fun sections"><button role="tab" aria-selected="true" class="on" data-fun="photos">Photos</button><button role="tab" aria-selected="false" data-fun="games">Games<i class="pill-n warn" id="funBadge" hidden></i></button></div>
+    <div id="funGames" class="fun-games" hidden></div>
+    <div id="funPhotos">
+    <div id="phChallenge"></div>
     <div id="phDrive"></div>
     <div id="phQueue" class="ph-queue" hidden></div>
     <div id="phGalleryHead" class="sec-head" hidden><h2 class="h1">Gallery</h2>
       <div class="seg" id="phBy" role="tablist" aria-label="Group photos"><button role="tab" aria-selected="true" data-by="day" class="on">By day</button><button role="tab" aria-selected="false" data-by="place">By place</button><button role="tab" aria-selected="false" data-by="person">By person</button></div>
     </div>
     <div id="phGallery"></div>
+    </div>
     <input id="phFiles" type="file" accept="image/*,video/*" multiple hidden>
   </section>
 
@@ -493,7 +500,7 @@
     <button data-tab="home" class="on"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l-2 0l9 -9l9 9l-2 0"/> <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7"/> <path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6"/></svg>Home</button>
     <button data-tab="map"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l6 -3l6 3l6 -3v13l-6 3l-6 -3l-6 3v-13"/> <path d="M9 4v13"/> <path d="M15 7v13"/></svg>Map</button>
     <button data-tab="plan"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"/> <path d="M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"/> <path d="M9 12l.01 0"/> <path d="M13 12l2 0"/> <path d="M9 16l.01 0"/> <path d="M13 16l2 0"/></svg>Plan</button>
-    <button data-tab="photos"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 8h.01"/> <path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12"/> <path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5"/> <path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"/></svg>Photos</button>
+    <button data-tab="photos"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h2"/> <path d="M5 4v2"/> <path d="M11.5 4l-.5 2"/> <path d="M18 5h2"/> <path d="M19 4v2"/> <path d="M15 9l-1 1"/> <path d="M18 13l2 -.5"/> <path d="M18 19h2"/> <path d="M19 18v2"/> <path d="M14 16.518l-6.518 -6.518l-4.39 9.58a1 1 0 0 0 1.329 1.329l9.579 -4.39"/></svg>Fun</button>
     <button data-tab="money"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12"/> <path d="M20 12v4h-4a2 2 0 0 1 0 -4h4"/></svg>Money</button>
     <button data-tab="trip" class="desk-only"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/> <path d="M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/> <path d="M16 3.13a4 4 0 0 1 0 7.75"/> <path d="M21 21v-2a4 4 0 0 0 -3 -3.85"/></svg>Trip</button>
   </nav>

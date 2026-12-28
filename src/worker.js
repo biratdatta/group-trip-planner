@@ -8,6 +8,7 @@ import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip,
 import { SAMPLE_SCHEMA, makeSample } from "./sample.js";
 import { serveGallery, robots, sitemap } from "./seo.js";
 import { resolveMapLink, copyGang, canBringGang, travelData } from "./plus.js";
+import { GAMES_SCHEMA, handleGames, gamesDeleteTrip } from "./games.js";
 import { ERRORS_SCHEMA, logError, cleanReport, serverWhere, errorList, pruneErrors } from "./errors.js";
 import { DISCOVER_SCHEMA, discoverDeleteTrip, tripIdeas, galleryList, setGallery } from "./discover.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace, notifyTrip } from "./extras.js";
@@ -143,7 +144,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA, ...DISCOVER_SCHEMA, ...ERRORS_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA, ...DISCOVER_SCHEMA, ...ERRORS_SCHEMA, ...GAMES_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -795,6 +796,7 @@ async function handleApi(request, env) {
       ...extrasDeleteTrip(db, tripId),
       ...docsDeleteTrip(db, tripId),
       ...discoverDeleteTrip(db, tripId),
+      ...gamesDeleteTrip(db, tripId),
       db.prepare("DELETE FROM sample_trips WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM og_images WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
@@ -948,6 +950,10 @@ async function handleApi(request, env) {
   // Trip documents (tickets, bookings, IDs) in the trip's Drive
   const docRes = await handleDocs({ env, db, parts, method, body, tripId, me, user: authOn ? user : null, isOrganizer, json, bad, bump, url, request, origin: url.origin });
   if (docRes) return docRes;
+
+  // Group games (Fun tab)
+  const gameRes = await handleGames({ db, parts, method, body, tripId, me, isOrganizer, json, bad, notify: (msg) => notifyTrip(env, db, tripId, msg, user?.id) });
+  if (gameRes) return gameRes;
 
   // Packing list, polls, place comments, reminders, live location
   const extra = await handleTripExtras({ env, db, parts, method, body, tripId, me, isOrganizer, json, bad, bump });

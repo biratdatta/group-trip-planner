@@ -1,8 +1,8 @@
 // Roamies service worker: keeps the app and your last-loaded trip working without signal,
 // remembers map tiles you've looked at, and shows reminders as phone notifications.
-const SHELL = "roamies-shell-v7", API = "roamies-api", TILES = "roamies-tiles";
+const SHELL = "roamies-shell-v8", API = "roamies-api", TILES = "roamies-tiles";
 const SHELL_FILES = ["/", "/style.css", "/manifest.webmanifest", "/logo.svg", "/icon-192.png",
-  "/js/app.js", "/js/icons.js", "/js/report.js", "/js/theme.js", "/js/ogcard.js", "/js/store.js", "/js/art.js", "/js/itinerary.js", "/js/media.js", "/js/money.js", "/js/planner.js", "/js/providers.js", "/js/sample.js",
+  "/js/app.js", "/js/icons.js", "/js/report.js", "/js/theme.js", "/js/ogcard.js", "/js/store.js", "/js/art.js", "/js/itinerary.js", "/js/media.js", "/js/money.js", "/js/planner.js", "/js/providers.js", "/js/sample.js", "/js/games.js", "/js/gamecore.js", "/js/gamedata.js", "/js/tools.js",
   "/vendor/leaflet.js", "/vendor/leaflet.css"];
 // Trip data that's safe to show from memory when offline (never writes, never Drive files)
 const API_OK = /^\/api\/(health|me|trips(\/[a-z0-9]{6,12}(\/media)?)?)$/;

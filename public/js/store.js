@@ -2,6 +2,7 @@
 //  - RemoteStore talks to the Cloudflare Worker, so the whole group shares one trip.
 //  - DemoStore keeps everything in this browser, for trying the app before it is live.
 import { SAMPLE_TRIP } from "./sample.js";
+import * as GC from "./gamecore.js";
 
 const offlineError = () => Object.assign(new Error("You're offline. Try again when you have signal."), { offline: true });
 async function call(method, path, body) {
@@ -75,6 +76,10 @@ export class RemoteStore {
   updatePacking(id, pid, patch) { return call("PUT", `trips/${id}/packing/${pid}`, patch); }
   deletePacking(id, pid) { return call("DELETE", `trips/${id}/packing/${pid}`); }
   addPoll(id, poll) { return call("POST", `trips/${id}/polls`, poll); }
+  listGames(id) { return call("GET", `trips/${id}/games`); }
+  newGame(id, setup) { return call("POST", `trips/${id}/games`, setup); }
+  gameMove(id, gid, move) { return call("POST", `trips/${id}/games/${gid}`, move); }
+  deleteGame(id, gid) { return call("DELETE", `trips/${id}/games/${gid}`); }
   votePoll(id, pid, choice) { return call("POST", `trips/${id}/polls/${pid}/vote`, { choice }); }
   closePoll(id, pid, closed = true) { return call("PUT", `trips/${id}/polls/${pid}`, { closed }); }
   deletePoll(id, pid) { return call("DELETE", `trips/${id}/polls/${pid}`); }
@@ -264,6 +269,35 @@ export class DemoStore {
   addPacking(id, text, claim, name) { return this._with(id, (t) => { (t.packing ||= []).push({ id: rid(8), text, claimed_by: claim ? name : null, done: false, added_by: name, created_at: new Date().toISOString() }); }); }
   updatePacking(id, pid, patch, name) { return this._with(id, (t) => { const it = (t.packing || []).find((x) => x.id === pid); if (!it) return; if (patch.claim === true) it.claimed_by = name; if (patch.claim === false) { it.claimed_by = null; it.done = false; } if (typeof patch.done === "boolean") it.done = patch.done; }); }
   deletePacking(id, pid) { return this._with(id, (t) => { t.packing = (t.packing || []).filter((x) => x.id !== pid); }); }
+  // Games in the demo: the same rules, with the other people in the trip playing along by themselves.
+  _gctx(t, name) { return { members: (t.members || []).map((m) => m.name), isOrganizer: true, rand: Math.random }; }
+  _gsave(id, fn) { const db = load(), t = db.trips[id]; if (!t) throw new Error("Trip not found"); t.games ||= []; const out = fn(t); save(db); return out; }
+  async listGames(id, name) {
+    return this._gsave(id, (t) => {
+      const ctx = this._gctx(t, name);
+      for (const g of t.games) if (g.status === "open") { const step = demoBotStep(g, name, ctx); if (step) { const n = GC.act(g, step.who, step.move, ctx); if (!n.error) Object.assign(g, n, { updated_at: new Date().toISOString() }); } }
+      return { games: t.games.slice(0, 40).map((g) => GC.view(g, name)), board: GC.board(t.games), me: name };
+    });
+  }
+  async newGame(id, setup, name) {
+    return this._gsave(id, (t) => {
+      const g = GC.create(setup.kind, setup, name, this._gctx(t, name));
+      if (g.error) throw new Error(g.error);
+      const now = new Date().toISOString();
+      Object.assign(g, { id: rid(12), kind: setup.kind, created_at: now, updated_at: now });
+      t.games.unshift(g);
+      return { id: g.id, game: GC.view(g, name) };
+    });
+  }
+  async gameMove(id, gid, move, name) {
+    return this._gsave(id, (t) => {
+      const g = t.games.find((x) => x.id === gid); if (!g) throw new Error("That game is gone");
+      const n = GC.act(g, name, move, this._gctx(t, name)); if (n.error) throw new Error(n.error);
+      Object.assign(g, n, { updated_at: new Date().toISOString() });
+      return { game: GC.view(g, name) };
+    });
+  }
+  async deleteGame(id, gid) { return this._gsave(id, (t) => { t.games = t.games.filter((g) => g.id !== gid); return { ok: true }; }); }
   addPoll(id, poll, name) { return this._with(id, (t) => { (t.polls ||= []).unshift({ id: rid(8), question: poll.question, options: poll.options, closes_at: poll.closesAt || null, closed: false, created_by: name, created_at: new Date().toISOString(), votes: [] }); }); }
   votePoll(id, pid, choice, name) { return this._with(id, (t) => { const p = (t.polls || []).find((x) => x.id === pid); if (!p) return; p.votes = p.votes.filter((v) => v.member !== name); if (choice >= 0) p.votes.push({ member: name, choice }); }); }
   closePoll(id, pid, closed = true) { return this._with(id, (t) => { const p = (t.polls || []).find((x) => x.id === pid); if (p) p.closed = closed; }); }
@@ -375,4 +409,28 @@ export async function pickStore() {
     }
   } catch {}
   return new DemoStore();
+}
+
+// One move by someone else in the demo trip, so games feel alive when you try them alone.
+function demoBotStep(g, me, ctx) {
+  const others = ctx.members.filter((m) => m !== me), s = g.state, any = (a) => a[Math.floor(Math.random() * a.length)];
+  if (!others.length) return null;
+  if (g.kind === "likely") { const w = others.find((m) => !(m in s.votes)); return w && { who: w, move: { type: "vote", target: any(ctx.members) } }; }
+  if (g.kind === "truths") { const w = others.find((m) => m !== g.by && !(m in s.votes)); return w && { who: w, move: { type: "vote", choice: Math.floor(Math.random() * 3) } }; }
+  if (g.kind === "bill") { const w = others.find((m) => m !== g.by && !(m in s.guesses)); return w && { who: w, move: { type: "guess", amount: 500 + Math.round(Math.random() * 60) * 100 } }; }
+  if (g.kind === "awards") { const w = others.find((m) => Object.keys(s.votes[m] || {}).length < s.categories.length); if (!w) return null; const i = s.categories.findIndex((_, k) => !(s.votes[w] || {})[k]); return { who: w, move: { type: "vote", category: i, target: any(ctx.members.filter((m) => m !== w)) } }; }
+  if (g.kind === "mafia") {
+    if (s.phase === "lobby") { const w = others.find((m) => !s.players.includes(m)); return w && { who: w, move: { type: "join" } }; }
+    if (s.phase === "night") {
+      const bots = s.alive.filter((p) => p !== me);
+      for (const p of bots) {
+        const r = s.roles[p], pool = s.alive.filter((x) => x !== p);
+        if (r === "mafia" && !s.night.kill && s.alive.some((x) => x === me ? false : true)) { const t = pool.filter((x) => s.roles[x] !== "mafia"); if (t.length) return { who: p, move: { type: "night", target: any(t) } }; }
+        if (r === "doctor" && s.night.save === undefined) return { who: p, move: { type: "night", target: any(s.alive) } };
+        if (r === "detective" && !s.night.check) return { who: p, move: { type: "night", target: any(pool) } };
+      }
+    }
+    if (s.phase === "day") { const w = s.alive.find((p) => p !== me && !(p in s.votes)); return w && { who: w, move: { type: "vote", target: any(s.alive.filter((x) => x !== w)) } }; }
+  }
+  return null;
 }

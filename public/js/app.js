@@ -12,6 +12,7 @@ import {
 import { haversineKm, estimateDrive, tally } from "./planner.js";
 import { sceneSvg, placeArt, sceneKey } from "./art.js";
 import { DURATION, THEMES, CUSTOM_KINDS, cleanPrefs, dayWindow, travelMinutes, recomputeTimes, dayWarnings, planItineraryMulti, dayEnds, stayForNight, weatherSwaps, itineraryText, toMin, fromMin, fmtDur } from "./itinerary.js";
+import { initGames, loadGames, renderGames, syncGamePoll, waitingForMe, challengeCardHtml, wireChallenge, newBill, playTrivia, startGame, openGame, tripPoints, awardWinners, GAMES } from "./games.js";
 import { EXPENSE_CATS, splitEqual, balances, settleUp, myShare, toCents, fmtMoney, expensesCsv, splitByWeights, splitByPercent, itemizedSplit, convertSplit, pairwiseDebts, spendingStats, upiLink, UPI_RE } from "./money.js";
 
 const APP = "Roamies";
@@ -900,18 +901,22 @@ function wrappedData() {
   add("Voted the most", ranked(S.data.votes.map((v) => v.voter)), "vote", "votes");
   add("Most trip tickets", ranked((S.data.visits || []).map((v) => v.member)), "ticket", "tickets");
   add("Top critic", ranked((S.data.ratings || []).map((x) => x.member)), "rating", "ratings");
+  const pts = Object.entries(tripPoints()).sort((a, b) => b[1] - a[1]);
+  if (pts[0] && pts[0][1] > (pts[1]?.[1] || 0)) { awards.unshift({ title: "Games champion", name: pts[0][0], detail: `${pts[0][1]} points`, color: color(pts[0][0]) }); wins.set(pts[0][0], 1); }
+  const voted = awardWinners().map((r) => ({ title: r.category, name: r.winners.join(" & "), detail: `${r.votes} vote${r.votes === 1 ? "" : "s"}`, color: color(r.winners[0]) }));
   if (money) add("Paid the most", [...spendingStats(S.data.expenses).paid].sort((a, b) => b[1] - a[1]), "", "", (v) => fmtMoney(v, cur));
   return {
     trip: { name: t.name, destination: t.destination, dates: t.startDate ? `${tripDates()} ${new Date(t.startDate + "T12:00:00").getFullYear()}` : `${t.days} days` },
     crew: S.data.members.map((m) => ({ name: m.name, color: color(m.name) })),
     numbers, route: days.map((d, i) => ({ color: DAY_COLORS[i % DAY_COLORS.length], pts: d.geometry || [] })), stops, base: t.base,
     routeTitle: km ? `${km} km` : `${stops.length} stops`, routeSub: `${stops.length} stops over ${days.length || t.days} day${(days.length || t.days) === 1 ? "" : "s"}`,
-    loved: fav ? { name: fav.p.name, yes: fav.yes, rating: fav.g?.avg || null } : null, topRated, money, awards,
+    loved: fav ? { name: fav.p.name, yes: fav.yes, rating: fav.g?.avg || null } : null, topRated, money, awards, voted,
     endLine: `That's a wrap on ${t.destination.split(",")[0]}.`, url: location.host,
   };
 }
 async function openWrapped() {
   toast("Making your recap…", 1200);
+  await loadGames(true).catch(() => {});
   try { await Promise.all([document.fonts.load("800 100px Inter"), document.fonts.load("600 50px Inter"), document.fonts.load("500 40px Inter")]); } catch {}
   const { drawWrapped } = await import("./wrapped.js");
   const slides = drawWrapped(wrappedData());
@@ -1586,6 +1591,7 @@ function phTile(it) {
 }
 function renderPhotos() {
   if (!$("tab-photos")) return;
+  $("phChallenge").innerHTML = S.me ? challengeCardHtml() : ""; wireChallenge($("phChallenge"));
   $("phDrive").innerHTML = phDriveCard();
   const items = PH.data?.items || [];
   $("phGalleryHead").hidden = !items.length;
@@ -2237,6 +2243,7 @@ function render() {
   renderPlanParts();
   renderGroup();
   renderNotifCard($("notifCardYou"));
+  renderGameBanner(); if (S.me && Date.now() - (render.gamesAt || 0) > 20000) { render.gamesAt = Date.now(); loadGames(); }
   renderShareCard(); renderCopyCard(); renderWrapCard(); renderSosCard(); renderGangCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
   clearTimeout(S.ogT); S.ogT = setTimeout(refreshOg, 2500);
   wirePeople();
@@ -2558,6 +2565,7 @@ function renderPlacePage(id, refresh) {
       <button class="n ${mine < 0 ? "mine" : ""}" id="pNo" aria-pressed="${mine < 0}">Skip it · ${t.no}</button>
     </div>
     <p class="who">${t.yesBy.length ? `Yes: ${esc(t.yesBy.join(", "))}` : "No yes votes yet"}${t.noBy.length ? ` · No: ${esc(t.noBy.join(", "))}` : ""}</p>
+    ${S.me ? `<button class="link quiz-link" id="pQuiz">${ti("help-circle")}Trip trivia: how well do you know this trip?</button>` : ""}
     ${p.category !== "stay" ? (visitedByMe(p.id)
       ? `<div class="visit-row done"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>You were here</b><small>Your ticket is in Trip tickets on Home.</small></span><button class="btn ghost" id="pTicket">See ticket</button><button class="link visit-undo" id="pUnvisit">Undo</button></div>`
       : `<button class="visit-btn" id="pVisit"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>I've been here</b><small>Prints a ticket for your trip</small></span></button>`) : ""}
@@ -2600,6 +2608,7 @@ function renderPlacePage(id, refresh) {
   $("pTicket")?.addEventListener("click", () => showTicket(p.id, false));
   $("pUnvisit")?.addEventListener("click", () => markVisited(p.id, false));
   $("pNo").onclick = () => castVote(p.id, -1);
+  $("pQuiz")?.addEventListener("click", () => playTrivia(p.id));
   $("pIdeas").onclick = () => showIdeas($("pIdeasBox"), () => ideasNear(p.lat, p.lon, 1500), `Near ${p.name}`);
   if ($("pDel")) $("pDel").onclick = async () => {
     if (!(await confirmBox(`${p.name} and its votes are removed for everyone.`, "Remove place", { title: "Remove this place?", danger: true }))) return;
@@ -2746,6 +2755,7 @@ function todayCardHtml() {
       ${nextPlace ? `<a class="btn orange" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [nextPlace]))}">${I.route}Go to ${esc(nextPlace.name)}</a>` : ""}
       <button class="btn ghost" data-open-day="${di}">See today</button>
       <button class="btn ghost sos-mini" data-sos>${ti("alert")}Emergency</button>
+      <button class="btn ghost" data-games>${ti("dice-5")}Games</button>
       <a class="btn ghost wa-mini" target="_blank" rel="noopener" href="${esc(waHref(dayShareText(di)))}">${WA_IC}Share today</a>
       ${isOrg() && next ? `<button class="btn ghost late-btn">Running late?</button>` : ""}
       ${S.here ? `<button class="btn ghost" data-near-me>What's near me</button>${isOrg() && next ? `<button class="btn ghost" data-replan>Re-plan from here</button>` : ""}` : `<button class="btn ghost here-btn" data-here>${I.pin}Use my location</button>`}
@@ -2754,6 +2764,7 @@ function todayCardHtml() {
 function wireToday(root) {
   root.querySelectorAll("[data-open-day]").forEach((b) => (b.onclick = () => openDay(+b.dataset.openDay)));
   root.querySelector(".late-btn")?.addEventListener("click", runningLate);
+  root.querySelector("[data-games]")?.addEventListener("click", () => { S.funPart = "games"; setTab("photos"); });
   root.querySelector("[data-here]")?.addEventListener("click", (e) => useHere(e.currentTarget));
   root.querySelector("[data-near-me]")?.addEventListener("click", nearMe);
   root.querySelector("[data-replan]")?.addEventListener("click", replanFromHere);
@@ -4042,7 +4053,8 @@ function setTab(tab, first) {
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (tab === "group" || tab === "settings") return setTripTab(tab === "group" ? "tripPeople" : "tripSettings", first);
   for (const t of ["home", "map", "plan", "money", "photos", "trip"]) $(`tab-${t}`).hidden = t !== tab;
-  if (tab === "photos") loadPhotos();
+  if (tab === "photos") setFunPart(S.funPart || "photos");
+  syncGamePoll();
   liveOnMapTab(tab === "map");
   const el = $(`tab-${tab}`);
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
@@ -4054,6 +4066,28 @@ function setTab(tab, first) {
   }
   if (!first) closePage(true);
 }
+// The Fun tab: Photos or Games
+initGames({ get S() { return S; }, $, esc, ti, toast, busy, dialog, avatar, isOrg, money: (c, cur) => fmtMoney(c, cur), goPhotos: (upload) => { setFunPart("photos"); if (upload) setTimeout(() => $("phFiles").click(), 50); }, onGames: () => renderGameBanner() });
+try { S.funPart = sessionStorage.getItem("gtp-fun") || "photos"; } catch {}
+function setFunPart(part) {
+  S.funPart = part === "games" ? "games" : "photos";
+  try { sessionStorage.setItem("gtp-fun", S.funPart); } catch {}
+  $("funSwitch").querySelectorAll("[data-fun]").forEach((b) => { const on = b.dataset.fun === S.funPart; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+  $("funPhotos").hidden = S.funPart !== "photos";
+  $("funGames").hidden = S.funPart !== "games";
+  if (S.funPart === "photos") loadPhotos(); else { renderGames(); loadGames(true); }
+  syncGamePoll();
+}
+// "Kabir started Mafia. Your turn" on Home, when a game is waiting for me
+function renderGameBanner() {
+  const el = $("gameBanner"); if (!el) return;
+  const g = S.me && waitingForMe();
+  const badge = $("funBadge"); if (badge) { badge.hidden = !g; badge.textContent = g ? "!" : ""; }
+  if (!g) { el.innerHTML = ""; return; }
+  const what = { mafia: g.state.phase === "lobby" ? "is gathering players for Mafia" : "Mafia: your move", likely: "asks Who's most likely to…", truths: "wrote Two truths and a lie", bill: "started Guess the bill", awards: "started the trip awards" }[g.kind] || "started a game";
+  el.innerHTML = `<button class="game-banner" data-gopen="${g.id}"><span class="gm-ic">${ti(GAMES[g.kind]?.icon || "dice-5")}</span><span class="grow"><b>${esc(g.kind === "mafia" && g.state.phase !== "lobby" ? what : `${g.by.split(" ")[0]} ${what}`)}</b><small>Tap to play</small></span><span class="pill-n warn">Your turn</span></button>`;
+}
+
 // Open the Trip screen at one of its parts (People, Trip settings, You)
 function setTripTab(part = "tripPeople", first) {
   if (S.tab !== "trip") setTab("trip", first);
@@ -4156,6 +4190,9 @@ function wireTrip() {
   };
   $("addExpense").onclick = () => expenseForm(null);
   $("scanExpense").onclick = () => expenseForm(null, { scan: true });
+  $("guessBill").onclick = () => newBill();
+  $("funSwitch").onclick = (e) => { const b = e.target.closest("[data-fun]"); if (b) setFunPart(b.dataset.fun); };
+  $("gameBanner").onclick = (e) => { const b = e.target.closest("[data-gopen]"); if (b) openGame(b.dataset.gopen); };
   $("upiForm").onsubmit = (ev) => {
     ev.preventDefault();
     const v = $("upiInput").value.trim();
