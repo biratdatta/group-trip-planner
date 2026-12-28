@@ -1,6 +1,6 @@
 // Roamies service worker: keeps the app and your last-loaded trip working without signal,
 // remembers map tiles you've looked at, and shows reminders as phone notifications.
-const SHELL = "roamies-shell-v3", API = "roamies-api", TILES = "roamies-tiles";
+const SHELL = "roamies-shell-v4", API = "roamies-api", TILES = "roamies-tiles";
 const SHELL_FILES = ["/", "/style.css", "/manifest.webmanifest", "/logo.svg", "/icon-192.png",
   "/js/app.js", "/js/theme.js", "/js/ogcard.js", "/js/store.js", "/js/art.js", "/js/itinerary.js", "/js/media.js", "/js/money.js", "/js/planner.js", "/js/providers.js", "/js/sample.js",
   "/vendor/leaflet.js", "/vendor/leaflet.css"];
@@ -56,7 +56,7 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(networkFirst(req, SHELL, key).catch(() => caches.match(key === "/" ? "/" : key).then((r) => r || caches.match("/"))));
     return;
   }
-  if (url.pathname === "/howto.mp4") return;
+  if (url.pathname === "/howto.mp4" || url.pathname.startsWith("/vendor/ocr/")) return; // big files: the browser keeps them itself
   e.respondWith(networkFirst(req, SHELL));
 });
 

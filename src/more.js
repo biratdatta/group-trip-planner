@@ -6,7 +6,7 @@ export const MORE_SCHEMA = [
 ];
 export const MORE_UPGRADES = ["ALTER TABLE trips ADD COLUMN share_token TEXT"];
 
-const PAGES = ["landing", "app", "view"];
+const PAGES = ["landing", "app", "view", "gallery"];
 const today = () => new Date().toISOString().slice(0, 10);
 async function sha(s) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(d)].slice(0, 10).map((b) => b.toString(16).padStart(2, "0")).join(""); }
 const tok = (n = 16) => { const a = "abcdefghijkmnpqrstuvwxyz23456789", b = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of b) s += a[x % 32]; return s; };

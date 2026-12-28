@@ -43,7 +43,7 @@ async function main() {
       ${d.length ? `<ol class="vw-stops">${d.map((p, k) => stop(p, k + 1, COLORS[i % COLORS.length])).join("")}</ol>` : `<p class="hint">A free day.</p>`}</section>`).join("")
       : `<p class="hint">The day plan isn't made yet. Here are the places the group picked.</p>`}
     ${extra.length ? `<section class="vw-day"><h2 class="h1">${days.length ? "More places they liked" : "Places"}</h2><ol class="vw-stops plain">${extra.map((p) => `<li class="vw-stop"><div class="vw-art">${placeArt(p)}</div><div class="grow"><b>${esc(p.name)}</b><small>${esc(KIND[p.category] || "Place")}${p.yes ? ` · ${p.yes} yes vote${p.yes > 1 ? "s" : ""}` : ""}</small></div></li>`).join("")}</ol></section>` : ""}
-    <section class="vw-foot"><h2 class="h2">Planning a trip with friends?</h2><p class="hint">Roamies lets everyone add places, vote, and get a plan for each day. Free.</p><a class="btn orange" href="/#copy=${esc(token)}">Use this plan</a><a class="btn ghost" href="/">Start from scratch</a></section>`;
+    <section class="vw-foot"><h2 class="h2">Planning a trip with friends?</h2><p class="hint">Roamies lets everyone add places, vote, and get a plan for each day. Free.</p><a class="btn orange" href="/#copy=${esc(token)}">Use this plan</a><a class="btn ghost" href="/">Start from scratch</a><a class="link" href="/gallery">See more shared plans</a></section>`;
   if (window.L) {
     const m = L.map("vwMap", { zoomControl: true, scrollWheelZoom: false });
     m.attributionControl.setPrefix(false);

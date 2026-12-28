@@ -130,6 +130,7 @@ S.planPart = "days";
 function setPlanPart(part) {
   S.planPart = part;
   $("planSwitch").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.part === part));
+  $("planSwitch").querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   $("planDays").hidden = part !== "days";
   $("planPacking").hidden = part !== "packing";
   $("planReminders").hidden = part !== "reminders";
@@ -534,6 +535,134 @@ function replanFromHere() {
     <div class="dlg-actions"><button class="btn ghost" id="rpCancel">Cancel</button><button class="btn orange" id="rpGo">Use this order</button></div>`, (close) => {
     $("rpCancel").onclick = close;
     $("rpGo").onclick = () => { close(); plan.days[di].items = all; savePlan(plan, "Today now starts from where you are"); };
+  });
+}
+
+// ---- Ratings: stars for places you've been ----
+const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7z"/></svg>';
+const ratingsOf = (pid) => (S.data.ratings || []).filter((x) => x.place_id === pid);
+function groupRating(pid) { const rs = ratingsOf(pid); return rs.length ? { avg: rs.reduce((a, x) => a + x.stars, 0) / rs.length, n: rs.length } : null; }
+const myStars = (pid) => ratingsOf(pid).find((x) => x.member === S.me)?.stars || 0;
+const tripStarted = () => !!S.data.trip.startDate && S.data.trip.startDate <= (qp.get("today") || todayISO());
+function ratingHtml(p) {
+  if (p.category === "stay" || !(tripStarted() || visitedByMe(p.id) || ratingsOf(p.id).length)) return "";
+  const g = groupRating(p.id), mine = myStars(p.id);
+  return `<div class="rate-row"><div class="grow"><b>${mine ? "Your rating" : "How was it?"}</b><small>${g ? `Group: ★ ${g.avg.toFixed(1)} from ${g.n} ${g.n === 1 ? "person" : "people"}` : "Rate it for your trip recap."}</small></div>
+    <div class="rate-stars" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) => `<button class="rs${n <= mine ? " on" : ""}" data-stars="${n}" role="radio" aria-checked="${n === mine}" aria-label="${n} star${n > 1 ? "s" : ""}">${STAR_SVG}</button>`).join("")}</div></div>`;
+}
+
+// ---- Send a day's plan to WhatsApp ----
+const WA_IC = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#25d366" d="M12 2.2A9.7 9.7 0 0 0 3.6 16.9L2.3 21.7l4.9-1.3A9.7 9.7 0 1 0 12 2.2z"/><path fill="#fff" d="M17.3 14.4c-.3-.1-1.7-.8-1.9-.9-.3-.1-.5-.1-.7.1l-.9 1.1c-.2.2-.3.2-.6.1-1.6-.8-2.7-1.5-3.8-3.3-.3-.5.3-.4.8-1.4.1-.2 0-.4 0-.5l-.9-2.1c-.2-.5-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.4s1 2.8 1.2 3c.1.2 2 3.1 4.9 4.3 1.8.8 2.5.8 3.4.7.6-.1 1.7-.7 1.9-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.5-.3z"/></svg>';
+const waHref = (text) => `https://wa.me/?text=${encodeURIComponent(text)}`;
+function dayShareText(di) {
+  const t = S.data.trip, items = dayItems(t.plan.days[di], di);
+  const lines = [`*${t.name}* · Day ${di + 1}${dayDate(di) ? `, ${dayDate(di, { weekday: "short", day: "numeric", month: "short" })}` : ""}`, ""];
+  for (const it of items) lines.push(`${fromMin(it.start)}  ${itemName(it)}${it.note ? ` (${it.note})` : ""}`);
+  if (!items.length) lines.push("Nothing planned yet.");
+  const stops = items.filter((i) => i.type === "place").map((i) => placeById(i.placeId)).filter(Boolean);
+  const ends = endsFor(di);
+  if (stops.length) lines.push("", `Route: ${ends.start ? googleDirectionsLink(ends.start, [...stops, ...(ends.end ? [ends.end] : [])]) : googleDirectionsLink(null, stops)}`);
+  if (!S.store.demo) lines.push(`Trip: ${location.origin}/t/${S.tripId}`);
+  return lines.join("\n");
+}
+
+// ---- Scan a bill, gallery ----
+const SCAN_IC = '<svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8.5 9h7M8.5 12h7M8.5 15h4"/></svg>';
+const GAL_IC = '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="7" rx="2"/><rect x="13.5" y="4" width="7" height="7" rx="2"/><rect x="3.5" y="14" width="7" height="6" rx="2"/><rect x="13.5" y="14" width="7" height="6" rx="2"/></svg>';
+
+// ---- Trip Wrapped: a story-style recap to save or share ----
+const tripOver = () => { const t = S.data.trip; if (!t.startDate || !t.plan) return false; const last = new Date(t.startDate + "T12:00:00"); last.setDate(last.getDate() + t.days - 1); return last.toISOString().slice(0, 10) <= (qp.get("today") || todayISO()); };
+function renderWrapCard() {
+  const box = $("wrapCard"), home = $("wrapHome");
+  const ok = S.data.places.filter((p) => p.category !== "stay").length >= 3;
+  if (box) box.innerHTML = ok ? `<div class="card-soft wrap-card"><div class="pk-top"><span class="x-ico">${I.spark}</span><div class="grow"><h2 class="h2">Trip recap</h2><p class="hint">Story-sized slides of your trip: the numbers, the route, the favourite place, the money and the crew awards. Save them or share them.</p></div></div><button class="btn orange" data-wrap>See the recap</button></div>` : "";
+  if (home) home.innerHTML = ok && tripOver() ? `<button class="wrap-home" data-wrap><span class="wrap-home-art" aria-hidden="true"><i></i><i></i><i></i></span><span class="grow"><b>Your trip, wrapped</b><small>Your recap is ready to share.</small></span><span class="btn orange">Open</span></button>` : "";
+  document.querySelectorAll("[data-wrap]").forEach((b) => (b.onclick = openWrapped));
+}
+function wrappedData() {
+  const t = S.data.trip, plan = t.plan, cur = t.currency || "INR";
+  const color = (n) => AV_COLORS[hashStr(n) % AV_COLORS.length];
+  const places = S.data.places.filter((p) => p.category !== "stay");
+  const visited = new Set((S.data.visits || []).map((v) => v.place_id));
+  const days = plan?.days || [];
+  const km = Math.round(days.reduce((a, d) => a + (d.km || 0), 0));
+  const stops = days.flatMap((d, i) => (d.stops || []).map((id) => placeById(id)).filter(Boolean).map((p) => ({ lat: p.lat, lon: p.lon, color: DAY_COLORS[i % DAY_COLORS.length] })));
+  const numbers = [
+    { value: String(t.days), label: t.days === 1 ? "day together" : "days together" },
+    { value: String(places.length), label: "places on the list" },
+    visited.size ? { value: String(visited.size), label: visited.size === 1 ? "place you went to" : "places you went to" } : stops.length ? { value: String(stops.length), label: "stops in the plan" } : null,
+    km ? { value: String(km), label: "km on the road" } : null,
+    S.data.votes.length ? { value: String(S.data.votes.length), label: "votes cast" } : null,
+  ].filter(Boolean);
+  const scored = places.map((p) => ({ p, yes: tally(p.id, S.data.votes).yes, g: groupRating(p.id) }));
+  const fav = scored.filter((x) => x.yes > 0 || x.g).sort((a, b) => (b.yes + (b.g?.avg || 0)) - (a.yes + (a.g?.avg || 0)))[0];
+  const topRated = scored.filter((x) => x.g).sort((a, b) => b.g.avg - a.g.avg || b.g.n - a.g.n).slice(0, 3).map((x) => ({ name: x.p.name, rating: x.g.avg }));
+  const real = (S.data.expenses || []).filter((e) => e.kind !== "payment");
+  let money = null;
+  if (real.length) {
+    const st = spendingStats(S.data.expenses);
+    const top = [...st.paid].sort((a, b) => b[1] - a[1])[0];
+    const big = [...real].sort((a, b) => b.amount - a.amount)[0];
+    money = {
+      total: fmtMoney(st.total, cur), perPerson: fmtMoney(Math.round(st.total / Math.max(1, S.data.members.length)), cur),
+      cats: st.byCat.map(([k, v]) => ({ label: EXPENSE_CATS[k] || "Other", share: v / st.total })),
+      topPayer: top ? { name: top[0], amount: fmtMoney(top[1], cur) } : null, biggest: { desc: big.description, amount: fmtMoney(big.amount, cur) },
+    };
+  }
+  // Each award goes to the leader, but nobody takes more than 2, so more of the crew gets a moment
+  const ranked = (keys) => { const m = new Map(); for (const k of keys) if (k) m.set(k, (m.get(k) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); };
+  const wins = new Map(), awards = [];
+  const add = (title, list, one, many, fmt) => {
+    const hit = list.find(([n, v]) => v > 0 && (wins.get(n) || 0) < 2);
+    if (!hit) return;
+    wins.set(hit[0], (wins.get(hit[0]) || 0) + 1);
+    awards.push({ title, name: hit[0], detail: fmt ? fmt(hit[1]) : `${hit[1]} ${hit[1] === 1 ? one : many}`, color: color(hit[0]) });
+  };
+  add("Found the most places", ranked(places.map((p) => p.added_by)), "place added", "places added");
+  add("Voted the most", ranked(S.data.votes.map((v) => v.voter)), "vote", "votes");
+  add("Most trip tickets", ranked((S.data.visits || []).map((v) => v.member)), "ticket", "tickets");
+  add("Top critic", ranked((S.data.ratings || []).map((x) => x.member)), "rating", "ratings");
+  if (money) add("Paid the most", [...spendingStats(S.data.expenses).paid].sort((a, b) => b[1] - a[1]), "", "", (v) => fmtMoney(v, cur));
+  return {
+    trip: { name: t.name, destination: t.destination, dates: t.startDate ? `${tripDates()} ${new Date(t.startDate + "T12:00:00").getFullYear()}` : `${t.days} days` },
+    crew: S.data.members.map((m) => ({ name: m.name, color: color(m.name) })),
+    numbers, route: days.map((d, i) => ({ color: DAY_COLORS[i % DAY_COLORS.length], pts: d.geometry || [] })), stops, base: t.base,
+    routeTitle: km ? `${km} km` : `${stops.length} stops`, routeSub: `${stops.length} stops over ${days.length || t.days} day${(days.length || t.days) === 1 ? "" : "s"}`,
+    loved: fav ? { name: fav.p.name, yes: fav.yes, rating: fav.g?.avg || null } : null, topRated, money, awards,
+    endLine: `That's a wrap on ${t.destination.split(",")[0]}.`, url: location.host,
+  };
+}
+async function openWrapped() {
+  toast("Making your recap…", 1200);
+  try { await Promise.all([document.fonts.load("800 100px Outfit"), document.fonts.load("600 50px Outfit"), document.fonts.load("500 40px Outfit")]); } catch {}
+  const { drawWrapped } = await import("./wrapped.js");
+  const slides = drawWrapped(wrappedData());
+  const blobs = await Promise.all(slides.map((c) => new Promise((res) => c.toBlob(res, "image/png"))));
+  const urls = blobs.map((b) => URL.createObjectURL(b));
+  const slug = S.data.trip.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "trip";
+  const files = blobs.map((b, k) => new File([b], `${slug}-recap-${k + 1}.png`, { type: "image/png" }));
+  let i = 0;
+  dialog(`<div class="wrap-view"><div class="wrap-bars">${urls.map((_, k) => `<i data-k="${k}"><b></b></i>`).join("")}</div>
+    <div class="wrap-stage"><img id="wrapImg" alt=""><button class="wrap-nav prev" aria-label="Previous slide"></button><button class="wrap-nav next" aria-label="Next slide"></button></div>
+    <div class="wrap-acts"><button class="btn orange" id="wrapShare">Share</button><button class="btn ghost" id="wrapSave">Save this one</button><button class="btn ghost" id="wrapAll">Save all ${urls.length}</button></div></div>`, (close) => {
+    const show = (k) => {
+      i = Math.max(0, Math.min(urls.length - 1, k));
+      $("wrapImg").src = urls[i]; $("wrapImg").alt = `Trip recap, slide ${i + 1} of ${urls.length}`;
+      document.querySelectorAll(".wrap-bars i").forEach((el, n) => el.classList.toggle("done", n <= i));
+    };
+    const save = (k) => { const a = document.createElement("a"); a.href = urls[k]; a.download = files[k].name; document.body.append(a); a.click(); a.remove(); };
+    document.querySelector(".wrap-nav.prev").onclick = () => show(i - 1);
+    document.querySelector(".wrap-nav.next").onclick = () => show(i + 1);
+    document.querySelectorAll(".wrap-bars i").forEach((el) => (el.onclick = () => show(+el.dataset.k)));
+    const key = (e) => { if (!$("wrapImg")) return removeEventListener("keydown", key); if (e.key === "ArrowRight") show(i + 1); if (e.key === "ArrowLeft") show(i - 1); };
+    addEventListener("keydown", key);
+    $("wrapSave").onclick = () => save(i);
+    $("wrapAll").onclick = () => urls.forEach((_, k) => setTimeout(() => save(k), k * 250));
+    $("wrapShare").onclick = async () => {
+      if (navigator.canShare?.({ files })) { try { await navigator.share({ files, title: `${S.data.trip.name}, wrapped`, text: `Our trip, wrapped. Planned with Roamies: ${location.origin}` }); } catch {} }
+      else { urls.forEach((_, k) => setTimeout(() => save(k), k * 250)); toast("This browser can't share pictures, so they were saved instead."); }
+    };
+    show(0);
   });
 }
 
@@ -1005,7 +1134,19 @@ function renderShareCard() {
     ${t ? `<div class="copy-row"><input class="pill-input plain" readonly value="${esc(url)}" id="shareUrl"><button class="btn orange" id="shareCopy">Copy</button></div>
       <div class="share-acts"><a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">Open page</a><button class="btn ghost danger" id="shareOff">Turn off link</button></div>`
       : `<button class="btn orange" id="shareOn">Make a view-only link</button>`}
+    <button class="sm-row gal-row" id="galToggle" role="switch" aria-checked="${!!S.data.trip.gallery}"><span class="sm-ic">${GAL_IC}</span><span class="grow"><b>Show in the public gallery</b><small>${S.data.trip.gallery ? "Listed. Anyone can find and copy this plan." : "Others can find and copy this plan. People, money and votes stay private."}</small></span><span class="sm-switch${S.data.trip.gallery ? " on" : ""}" aria-hidden="true"></span></button>
+    <a class="link gal-link" href="/gallery" target="_blank" rel="noopener">See the gallery</a>
   </div>`;
+  $("galToggle").addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    if (S.data.trip.gallery) return busy(b, async () => { await S.store.setGallery(S.tripId, false); await reload(); toast("Taken out of the gallery"); });
+    dialog(`<h2 class="h2">List in the gallery</h2><p class="dlg-text">The day plan and places go public, with the trip's name. People, money, votes, notes and the invite link don't.</p>
+      <form id="galForm" autocomplete="off"><label>A line about the trip <span class="opt-l">optional</span><input id="galBlurb" class="pill-input plain" maxlength="200" placeholder="4 chill days in North Goa with lots of beach time"></label>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="galCancel">Cancel</button><button class="btn orange" type="submit">List it</button></div></form>`, (close) => {
+      $("galCancel").onclick = close;
+      $("galForm").onsubmit = (ev) => { ev.preventDefault(); busy(ev.target.querySelector("[type=submit]"), async () => { await S.store.setGallery(S.tripId, true, $("galBlurb").value.trim()); close(); await reload(); toast("Listed in the gallery. Thanks for sharing!"); }); };
+    });
+  });
   $("shareOn")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await S.store.setPublic(S.tripId, true); await reload(); toast("Link made. Copy it and send it to anyone."); }));
   $("shareCopy")?.addEventListener("click", () => copy(url));
   $("shareOff")?.addEventListener("click", (e) => { const b = e.currentTarget; if (!confirmInline(b, "Tap again to turn off")) return; busy(b, async () => { await S.store.setPublic(S.tripId, false); await reload(); toast("Link turned off. It won't open any more."); }); });
@@ -1776,7 +1917,7 @@ function render() {
   renderPlanParts();
   renderGroup();
   renderNotifCard($("notifCardYou"));
-  renderShareCard(); renderCopyCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
+  renderShareCard(); renderCopyCard(); renderWrapCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
   clearTimeout(S.ogT); S.ogT = setTimeout(refreshOg, 2500);
   wirePeople();
   renderMoney();
@@ -2010,6 +2151,7 @@ function renderPlacePage(id, refresh) {
     ${p.category !== "stay" ? (visitedByMe(p.id)
       ? `<div class="visit-row done"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>You were here</b><small>Your ticket is in Trip tickets on Home.</small></span><button class="btn ghost" id="pTicket">See ticket</button><button class="link visit-undo" id="pUnvisit">Undo</button></div>`
       : `<button class="visit-btn" id="pVisit"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>I've been here</b><small>Prints a ticket for your trip</small></span></button>`) : ""}
+    ${ratingHtml(p)}
     ${commentsHtml(p.id)}
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
     ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
@@ -2041,6 +2183,10 @@ function renderPlacePage(id, refresh) {
   if (noteFocus) $("pNoteText").focus();
   $("pYes").onclick = () => castVote(p.id, 1);
   $("pVisit")?.addEventListener("click", () => markVisited(p.id, true));
+  $("pageBody").querySelectorAll("[data-stars]").forEach((b) => (b.onclick = () => {
+    const n = +b.dataset.stars, off = n === myStars(p.id);
+    busy(null, async () => { await S.store.setRating(S.tripId, p.id, off ? 0 : n, S.me); await reload(); toast(off ? "Rating removed" : `You gave ${p.name} ${n} star${n > 1 ? "s" : ""}`); });
+  }));
   $("pTicket")?.addEventListener("click", () => showTicket(p.id, false));
   $("pUnvisit")?.addEventListener("click", () => markVisited(p.id, false));
   $("pNo").onclick = () => castVote(p.id, -1);
@@ -2073,9 +2219,9 @@ function renderPlacePage(id, refresh) {
   }
 }
 
-async function showIdeas(box, loader, heading) {
-  box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">Looking up well-known spots…</p>`;
-  let items, note = "From OpenStreetMap. Better-known places come first.";
+async function showIdeas(box, loader, heading, opts = {}) {
+  box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">${esc(opts.loading || "Looking up well-known spots…")}</p>`;
+  let items, note = opts.note || "From OpenStreetMap. Better-known places come first.";
   try { items = await loader(); } catch {
     if (S.store.demo) {
       const have = new Set(S.data.places.map((p) => p.name));
@@ -2084,7 +2230,7 @@ async function showIdeas(box, loader, heading) {
     } else { box.innerHTML = `<p class="hint">The ideas service is busy. Try again in a minute.</p>`; return; }
   }
   const have = new Set(S.data.places.map((p) => p.source_id).filter(Boolean));
-  if (!items.length) { box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">No well-known spots found here.</p>`; return; }
+  if (!items.length) { box.innerHTML = opts.empty === "" ? "" : `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">${esc(opts.empty || "No well-known spots found here.")}</p>`; return; }
   box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">${esc(note)}</p>
     <ul class="ideas">${items.map((it, i) => `<li><div class="mini-art">${sceneSvg(sceneKey(it.name, it.category, it.name), it.name)}</div>
       <div class="grow"><b>${esc(it.name)}</b><span>${esc([CATEGORIES[it.category], it.kind && it.kind !== it.category ? it.kind : ""].filter(Boolean).join(" · "))}</span></div>
@@ -2100,7 +2246,11 @@ function openIdeasPage() {
   openPage({ type: "ideas" });
   $("pageHeart").hidden = true;
   $("pageHero").innerHTML = `<div class="art">${sceneSvg("sight", t.destination)}</div>`;
-  $("pageBody").innerHTML = `<h2 class="title">Ideas for ${esc(t.destination)}</h2><div id="ideasBox"></div>`;
+  $("pageBody").innerHTML = `<h2 class="title">Ideas for ${esc(t.destination)}</h2><div id="groupIdeasBox" class="group-ideas"></div><div id="ideasBox"></div>`;
+  showIdeas($("groupIdeasBox"), async () => (await S.store.ideas(S.tripId)).map((it) => ({ ...it, kind: `${it.groups} group${it.groups === 1 ? "" : "s"}${it.rating ? ` · ★ ${it.rating.toFixed(1)}` : ""}` })), "Loved by other groups", {
+    loading: "Checking what other groups picked…", note: "Places other groups added near here and liked. No names or trip details are shared.",
+    empty: `Nothing yet. Once a few groups plan trips near ${t.destination.split(",")[0]}, their favourite places show here.`,
+  });
   const center = t.center || (bigMap ? [bigMap.getCenter().lat, bigMap.getCenter().lng] : [0, 0]);
   const loader = t.bbox && (t.bbox[2] - t.bbox[0]) * (t.bbox[3] - t.bbox[1]) < 4 ? () => ideasInArea(t.bbox) : () => ideasNear(center[0], center[1], 8000);
   showIdeas($("ideasBox"), loader, "Well-known spots");
@@ -2185,6 +2335,7 @@ function todayCardHtml() {
     <div class="today-acts">
       ${nextPlace ? `<a class="btn orange" target="_blank" rel="noopener" href="${esc(googleDirectionsLink(null, [nextPlace]))}">${I.route}Go to ${esc(nextPlace.name)}</a>` : ""}
       <button class="btn ghost" data-open-day="${di}">See today</button>
+      <a class="btn ghost wa-mini" target="_blank" rel="noopener" href="${esc(waHref(dayShareText(di)))}">${WA_IC}Share today</a>
       ${isOrg() && next ? `<button class="btn ghost late-btn">Running late?</button>` : ""}
       ${S.here ? `<button class="btn ghost" data-near-me>What's near me</button>${isOrg() && next ? `<button class="btn ghost" data-replan>Re-plan from here</button>` : ""}` : `<button class="btn ghost here-btn" data-here>${I.pin}Use my location</button>`}
     </div></div>`;
@@ -2637,6 +2788,7 @@ function renderDayPage(di, refresh) {
     ${!items.length ? `<p class="desc" style="margin-top:6px">Nothing planned yet.</p>` : ""}
     ${org ? `<button class="btn ghost big" id="dAdd" style="margin-top:12px">+ Add to this day</button>` : ""}
     ${link ? `<a class="btn orange big maps-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(link)}">${I.route}Open the day in Google Maps</a>` : ""}
+    ${items.length ? `<a class="btn ghost big wa-btn" style="margin-top:10px" target="_blank" rel="noopener" href="${esc(waHref(dayShareText(di)))}">${WA_IC}Send Day ${di + 1} to WhatsApp</a>` : ""}
     <div class="fb">
       <h3 class="list-title">What does the group think?</h3>
       <div class="fb-votes"><button class="fb-btn ${mine === "up" ? "on" : ""}" data-fb="up">👍 Looks good <b>${ups.length}</b></button><button class="fb-btn ${mine === "down" ? "on" : ""}" data-fb="down">👎 Needs changes <b>${downs.length}</b></button></div>
@@ -2667,6 +2819,13 @@ function renderDayPage(di, refresh) {
   body.querySelectorAll("[data-time]").forEach((x) => (x.onchange = () => { if (!x.value) return; at(0)((its) => { const it = its[+x.dataset.time]; it.start = toMin(x.value); it.locked = true; its.sort((a, b2) => (a.locked && b2.locked ? a.start - b2.start : 0)); }); }));
 }
 
+const SM_IC = {
+  lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
+  who: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.5a3 3 0 0 1 0 5.6M18 14.6c1.9.6 3 2.4 3 4.9"/></svg>',
+  move: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M10 15h5M13 13l2 2-2 2"/></svg>',
+  del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+};
 // One stop's extra options (organizer): note, lock, who, move, remove.
 function stopMenu(di, k) {
   const plan = S.data.trip.plan;
@@ -2676,13 +2835,14 @@ function stopMenu(di, k) {
   dialog(`<h2 class="h1 dlg-title">${esc(itemName(it))}</h2><p class="dlg-text">${fromMin(it.start)} · ${fmtDur(it.dur || 0)}${it.locked ? " · time locked" : ""}</p>
     <form id="smNote" class="copy-row" autocomplete="off"><input id="smNoteIn" class="pill-input plain" maxlength="200" placeholder="Add a note: book a table, carry cash…" value="${esc(it.note || "")}"><button class="btn orange" type="submit">Save</button></form>
     <div class="sm-opts">
-      <button class="opt" data-a="lock">${it.locked ? "Unlock the time" : "Lock this time"}<small class="opt-sub">${it.locked ? "Let it move when times are recalculated." : "Keeps it at this time, even when you re-plan."}</small></button>
-      <button class="opt" data-a="who">Who's doing this?<small class="opt-sub">${it.with?.length ? `Only ${esc(it.with.join(", "))}` : "Everyone. Pick a few if the group splits up."}</small></button>
-      ${plan.days.length > 1 ? `<label class="opt sm-move">Move to <select id="smMove"><option value="">another day…</option>${plan.days.map((_, j) => (j === di ? "" : `<option value="${j}">Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`)).join("")}</select></label>` : ""}
-      <button class="opt danger-opt" data-a="del">${isPlace ? "Remove from this day" : "Delete"}<small class="opt-sub">${isPlace ? "It moves to Didn't fit, so you can add it back later." : "Removes it from the timeline."}</small></button>
+      <button class="sm-row" data-a="lock" role="switch" aria-checked="${!!it.locked}"><span class="sm-ic">${SM_IC.lock}</span><span class="grow"><b>Lock this time</b><small>${it.locked ? `Stays at ${fromMin(it.start)}, even when you re-plan.` : "Keeps it at this time, even when you re-plan."}</small></span><span class="sm-switch${it.locked ? " on" : ""}" aria-hidden="true"></span></button>
+      <button class="sm-row" data-a="who"><span class="sm-ic">${SM_IC.who}</span><span class="grow"><b>Who's doing this?</b><small>${it.with?.length ? `Only ${esc(it.with.join(", "))}` : "Everyone. Pick a few if the group splits up."}</small></span><span class="sm-chev" aria-hidden="true">${SM_IC.chev}</span></button>
+      ${plan.days.length > 1 ? `<div class="sm-row sm-move-row"><span class="sm-ic">${SM_IC.move}</span><span class="grow"><b>Move to another day</b><small>It goes to the end of that day.</small></span>
+        <div class="sm-days">${plan.days.map((_, j) => (j === di ? "" : `<button type="button" class="sm-day" data-move="${j}"><i style="background:${DAY_COLORS[j % DAY_COLORS.length]}"></i><b>Day ${j + 1}</b>${dayDate(j) ? `<small>${esc(dayDate(j))}</small>` : ""}</button>`)).join("")}</div></div>` : ""}
+      <button class="sm-row danger" data-a="del"><span class="sm-ic">${SM_IC.del}</span><span class="grow"><b>${isPlace ? "Remove from this day" : "Delete"}</b><small>${isPlace ? "It moves to Didn't fit, so you can add it back later." : "Removes it from the timeline."}</small></span></button>
     </div>`, (close) => {
     $("smNote").onsubmit = (e) => { e.preventDefault(); const v = $("smNoteIn").value.trim(); close(); editDay(di, (pl) => { pl.days[di].items[k].note = v; }, v ? "Note saved" : "Note removed"); };
-    $("smMove")?.addEventListener("change", (e) => { if (e.target.value === "") return; const to = +e.target.value; close(); editDay(di, (pl) => { const [g] = pl.days[di].items.splice(k, 1); pl.days[to].items.push({ ...g, locked: false }); return [to]; }, `Moved to Day ${to + 1}`); });
+    document.querySelectorAll("#dialogBody [data-move]").forEach((b) => b.addEventListener("click", () => { const to = +b.dataset.move; close(); editDay(di, (pl) => { const [g] = pl.days[di].items.splice(k, 1); pl.days[to].items.push({ ...g, locked: false }); return [to]; }, `Moved to Day ${to + 1}`); }));
     document.querySelectorAll("#dialogBody [data-a]").forEach((b) => (b.onclick = () => {
       close();
       if (b.dataset.a === "lock") editDay(di, (pl) => { const x = pl.days[di].items[k]; x.locked = !x.locked; }, it.locked ? "Time unlocked" : "Time locked");
@@ -2927,7 +3087,7 @@ async function compressImage(file) {
   throw new Error("That photo is too big even after shrinking.");
 }
 
-function expenseForm(existing) {
+function expenseForm(existing, opts = {}) {
   const tripCur = S.data.trip.currency || "INR";
   let people = moneyPeople();
   const ex = existing;
@@ -2956,6 +3116,7 @@ function expenseForm(existing) {
 
   dialog(`<h2 class="h1 dlg-title">${ex ? "Edit expense" : "Add an expense"}</h2>
     <form id="expForm" class="exp-form" autocomplete="off" novalidate>
+      <div class="scan-row"><label class="scan-btn"><input type="file" id="fScan" accept="image/*"><span class="scan-ic">${SCAN_IC}</span><span class="grow"><b>Scan a bill</b><small id="fScanMsg">Fills in the amount, place and date from a photo. It's read on your phone, not uploaded.</small></span></label><div class="scan-bar" id="fScanBar" hidden><i></i></div></div>
       <label>What was it for? <input id="fDesc" maxlength="120" placeholder="Dinner at the shack" value="${esc(ex?.description || "")}"></label>
       <div class="row2">
         <label>Amount <div class="amt-wrap cur"><select id="fCur" aria-label="Currency">${curOpts(st.cur)}</select><input id="fAmt" inputmode="decimal" placeholder="0" value="${ex ? toUnits(ex.orig_amount || ex.amount) : ""}"></div></label>
@@ -3126,6 +3287,32 @@ function expenseForm(existing) {
         $("fRcptPrev").innerHTML = `<img src="${URL.createObjectURL(st.receipt)}" alt="New receipt"><small>${Math.round(st.receipt.size / 1024)} KB</small>`;
       } catch (e) { $("fErr").textContent = e.message; $("fErr").hidden = false; }
     };
+    $("fScan").onchange = async (ev) => {
+      const f = ev.target.files?.[0]; ev.target.value = ""; if (!f) return;
+      const msg = $("fScanMsg"), bar = $("fScanBar");
+      bar.hidden = false; bar.firstElementChild.style.width = "3%"; $("fScan").disabled = true; msg.classList.remove("ok", "warn");
+      try {
+        const { readBill } = await import("./scan.js");
+        const res = await readBill(f, (pr, label) => { msg.textContent = label; bar.firstElementChild.style.width = `${Math.round(pr * 100)}%`; });
+        const filled = [];
+        if (res.currency && res.currency !== st.cur && CURRENCIES.includes(res.currency)) { $("fCur").value = res.currency; $("fCur").dispatchEvent(new Event("change")); }
+        if (res.amount != null) { $("fAmt").value = String(res.amount); $("fAmt").dispatchEvent(new Event("input")); filled.push("fAmt"); }
+        if (res.shop && !$("fDesc").value.trim()) { $("fDesc").value = res.shop; filled.push("fDesc"); }
+        if (res.date && res.date !== $("fDate").value) { $("fDate").value = res.date; $("fDate").dispatchEvent(new Event("change")); filled.push("fDate"); }
+        if (res.category && EXPENSE_CATS[res.category]) $("fCats").querySelector(`[data-c="${res.category}"]`)?.click();
+        for (const id of filled) { const el = $(id); el.classList.remove("scanned"); void el.offsetWidth; el.classList.add("scanned"); }
+        try {
+          st.receipt = await compressImage(f); st.dropReceipt = false;
+          $("fRcptPrev").innerHTML = `<img src="${URL.createObjectURL(st.receipt)}" alt="New receipt"><small>${Math.round(st.receipt.size / 1024)} KB</small>`;
+        } catch {}
+        if (res.amount != null) {
+          msg.textContent = `Found ${fmtMoney(Math.round(res.amount * 100), st.cur)}${res.from ? ` from "${res.from.slice(0, 40)}"` : ""}. ${res.sure ? "Check it, then save. The photo is kept as the receipt." : "Not sure that's the total, so check it."}`;
+          msg.classList.add(res.sure ? "ok" : "warn");
+        } else { msg.textContent = "Couldn't find a total on that photo. Type the amount in. The photo is kept as the receipt."; msg.classList.add("warn"); }
+      } catch (e) { msg.textContent = e?.message || "Couldn't read that photo. Try again in better light."; msg.classList.add("warn"); }
+      finally { bar.hidden = true; $("fScan").disabled = false; }
+    };
+    if (opts.scan) $("fScan").click();
     $("fRcptDel")?.addEventListener("click", () => { st.dropReceipt = true; st.receipt = null; $("fRcptPrev").innerHTML = `<small>Receipt will be removed</small>`; });
     draw();
     if (foreign() && !st.rate) getRate();
@@ -3459,6 +3646,9 @@ function wireTrip() {
   // Poll button next to People: opens the polls if there are open ones, otherwise asks a new question
   $("pollQuick").onclick = () => { const open = (S.data.polls || []).some((p) => !p.closed); if (open) $("pollsBox").scrollIntoView({ behavior: "smooth", block: "start" }); else pollDialog(); };
   $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };
+  // Fade the edge that has more tabs past it
+  const ps = $("planSwitch"), fade = () => { const more = ps.scrollWidth - ps.clientWidth; ps.classList.toggle("fade-r", more > 2 && ps.scrollLeft < more - 2); ps.classList.toggle("fade-l", more > 2 && ps.scrollLeft > 2); };
+  ps.addEventListener("scroll", fade, { passive: true }); addEventListener("resize", fade); new MutationObserver(fade).observe(ps, { childList: true });
   $("liveBtn").onclick = liveDialog;
   $("liveCount").onclick = liveFocusFriends;
   $("crewBtn").onclick = () => setTripTab("tripPeople");
@@ -3540,6 +3730,7 @@ function wireTrip() {
     if (await leaveTripFlow(t.id, t.name, S.me)) location.hash = "";
   };
   $("addExpense").onclick = () => expenseForm(null);
+  $("scanExpense").onclick = () => expenseForm(null, { scan: true });
   $("upiForm").onsubmit = (ev) => {
     ev.preventDefault();
     const v = $("upiInput").value.trim();

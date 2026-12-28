@@ -6,6 +6,7 @@ import { DOCS_SCHEMA, readDocs, handleDocs, docsDeleteTrip } from "./docs.js";
 import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { SAMPLE_SCHEMA, makeSample } from "./sample.js";
+import { DISCOVER_SCHEMA, discoverDeleteTrip, tripIdeas, galleryList, setGallery } from "./discover.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
@@ -139,7 +140,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA, ...SAMPLE_SCHEMA, ...DISCOVER_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -384,6 +385,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       myRole,
       organizer: trip.owner_id ? (organizer?.name || null) : null,
       shareToken: canRun ? (trip.share_token || null) : undefined,
+      gallery: canRun ? ((await db.prepare("SELECT blurb, listed_at FROM gallery WHERE trip_id = ?").bind(id).first().catch(() => null)) || null) : undefined,
       tripDrive,
       ogHash: (await db.prepare("SELECT hash FROM og_images WHERE trip_id = ?").bind(id).first().catch(() => null))?.hash || null,
     },
@@ -572,6 +574,8 @@ async function handleApi(request, env) {
     if (data) return json(data);
     return (await allowed(env.AUTH_LIMITER, "pubmiss:" + (request.headers.get("cf-connecting-ip") || "local"))) ? bad("This link isn't shared any more", 404) : bad("Too many wrong links. Wait a minute.", 429);
   }
+  // GET /api/gallery?q= -> trips their organizers listed publicly
+  if (parts[0] === "gallery" && !parts[1] && method === "GET") return json(await galleryList(db, url.searchParams.get("q")));
   if (authOn && !user) return bad("Sign in first", 401);
   // POST /api/public/:token/copy -> make my own trip from a shared plan
   if (parts[0] === "public" && parts[2] === "copy" && method === "POST") {
@@ -746,6 +750,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
       ...extrasDeleteTrip(db, tripId),
       ...docsDeleteTrip(db, tripId),
+      ...discoverDeleteTrip(db, tripId),
       db.prepare("DELETE FROM sample_trips WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM og_images WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
@@ -875,9 +880,20 @@ async function handleApi(request, env) {
   if (parts[2] === "public" && method === "PUT") {
     if (!isOrganizer) return organizerOnly();
     const token = await setPublic(db, tripId, body.on === true);
+    if (!token) await db.prepare("DELETE FROM gallery WHERE trip_id = ?").bind(tripId).run(); // no view-only page, no gallery
     await bump(db, tripId).run();
     return json({ token });
   }
+  // PUT /api/trips/:id/gallery {on, blurb} -> organizers list the trip in the public gallery (or take it out)
+  if (parts[2] === "gallery" && method === "PUT") {
+    if (!isOrganizer) return organizerOnly();
+    const r = await setGallery(db, tripId, body.on === true, body.blurb, setPublic);
+    if (r.error) return bad(r.error, 409);
+    await bump(db, tripId).run();
+    return json(r);
+  }
+  // GET /api/trips/:id/ideas -> places other groups picked near this trip (no names, nothing private)
+  if (parts[2] === "ideas" && method === "GET") return json(await tripIdeas(db, tripId));
   // POST /api/trips/:id/copy {name} -> a new trip of my own with the same places and plan
   if (parts[2] === "copy" && method === "POST") {
     if (!user) return bad("Sign in first", 401);

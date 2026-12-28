@@ -23,6 +23,9 @@ export const EXTRA_SCHEMA = [
      id TEXT PRIMARY KEY, trip_id TEXT NOT NULL, member TEXT NOT NULL, text TEXT NOT NULL,
      pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS notes_trip ON trip_notes(trip_id)`,
+  `CREATE TABLE IF NOT EXISTS place_ratings (
+     trip_id TEXT NOT NULL, place_id TEXT NOT NULL, member TEXT NOT NULL, stars INTEGER NOT NULL, updated_at TEXT NOT NULL,
+     PRIMARY KEY (trip_id, place_id, member))`,
   `CREATE TABLE IF NOT EXISTS reminders (
      id TEXT PRIMARY KEY, trip_id TEXT NOT NULL, text TEXT NOT NULL, fire_at TEXT NOT NULL,
      created_by TEXT, created_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)`,
@@ -37,19 +40,20 @@ export const EXTRA_SCHEMA = [
      updated_at TEXT NOT NULL, until TEXT NOT NULL, PRIMARY KEY (trip_id, member))`,
 ];
 // Removed together with the trip (files in Drive and phones' settings stay as they are).
-export const extrasDeleteTrip = (db, tripId) => ["packing", "polls", "poll_votes", "place_comments", "trip_notes", "reminders", "live_locs", "digest_sent"]
+export const extrasDeleteTrip = (db, tripId) => ["packing", "polls", "poll_votes", "place_comments", "place_ratings", "trip_notes", "reminders", "live_locs", "digest_sent"]
   .map((t) => db.prepare(`DELETE FROM ${t} WHERE trip_id = ?`).bind(tripId));
-export const extrasDeletePlace = (db, tripId, placeId) => [db.prepare("DELETE FROM place_comments WHERE trip_id = ? AND place_id = ?").bind(tripId, placeId)];
+export const extrasDeletePlace = (db, tripId, placeId) => [db.prepare("DELETE FROM place_comments WHERE trip_id = ? AND place_id = ?").bind(tripId, placeId), db.prepare("DELETE FROM place_ratings WHERE trip_id = ? AND place_id = ?").bind(tripId, placeId)];
 
 export async function readExtras(db, tripId) {
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
-  const [packing, polls, votes, comments, reminders, notes] = await db.batch([
+  const [packing, polls, votes, comments, reminders, notes, ratings] = await db.batch([
     db.prepare("SELECT id, text, claimed_by, done, added_by, created_at FROM packing WHERE trip_id = ? ORDER BY created_at").bind(tripId),
     db.prepare("SELECT id, question, options_json, closes_at, closed, created_by, created_at FROM polls WHERE trip_id = ? ORDER BY created_at DESC LIMIT 50").bind(tripId),
     db.prepare("SELECT poll_id, member, choice FROM poll_votes WHERE trip_id = ?").bind(tripId),
     db.prepare("SELECT id, place_id, member, text, created_at FROM place_comments WHERE trip_id = ? ORDER BY created_at LIMIT 2000").bind(tripId),
     db.prepare("SELECT id, text, fire_at, created_by, sent FROM reminders WHERE trip_id = ? AND (sent = 0 OR fire_at > ?) ORDER BY fire_at").bind(tripId, weekAgo),
     db.prepare("SELECT id, member, text, pinned, created_at, updated_at FROM trip_notes WHERE trip_id = ? ORDER BY pinned DESC, created_at DESC LIMIT 500").bind(tripId),
+    db.prepare("SELECT place_id, member, stars FROM place_ratings WHERE trip_id = ?").bind(tripId),
   ]);
   const now = new Date().toISOString();
   return {
@@ -58,6 +62,7 @@ export async function readExtras(db, tripId) {
     comments: comments.results,
     reminders: reminders.results.map((r) => ({ ...r, sent: !!r.sent })),
     notes: notes.results.map((n) => ({ ...n, pinned: !!n.pinned })),
+    ratings: ratings.results,
   };
 }
 
@@ -96,7 +101,7 @@ export async function handlePush({ env, db, parts, method, body, user, json, bad
 export async function handleTripExtras(c) {
   const { db, parts, method, body, tripId, me, isOrganizer, json, bad, bump, env, tripName } = c;
   const area = parts[2];
-  if (!["packing", "polls", "comments", "notes", "reminders", "location", "locations"].includes(area)) return null;
+  if (!["packing", "polls", "comments", "notes", "ratings", "reminders", "location", "locations"].includes(area)) return null;
   const who = me || clean(body.name, 40);
   const now = new Date().toISOString();
   const sub = parts[3] ? clean(decodeURIComponent(parts[3]), 20) : null;
@@ -187,6 +192,19 @@ export async function handleTripExtras(c) {
       await db.batch([db.prepare("DELETE FROM place_comments WHERE id = ?").bind(row.id), bump(db, tripId)]);
       return json({ ok: true });
     }
+  }
+
+  // Ratings: 1 to 5 stars for a place, one per person (0 takes yours back)
+  if (area === "ratings" && method === "PUT" && sub) {
+    const stars = Number(body.stars);
+    if (!Number.isInteger(stars) || stars < 0 || stars > 5) return bad("Pick 1 to 5 stars");
+    const pl = await db.prepare("SELECT category FROM places WHERE id = ? AND trip_id = ?").bind(sub, tripId).first();
+    if (!pl) return bad("Place not found", 404);
+    if (pl.category === "stay" && stars) return bad("Stays can't be rated");
+    await db.batch([stars
+      ? db.prepare("INSERT INTO place_ratings (trip_id, place_id, member, stars, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(trip_id, place_id, member) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at").bind(tripId, sub, who, stars, now)
+      : db.prepare("DELETE FROM place_ratings WHERE trip_id = ? AND place_id = ? AND member = ?").bind(tripId, sub, who), bump(db, tripId)]);
+    return json({ ok: true });
   }
 
   // Trip notes: a shared board. Anyone posts; whoever wrote it edits; organizers pin or remove.

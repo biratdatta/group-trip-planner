@@ -166,7 +166,7 @@
   <footer class="ld-foot">
     <span class="ld-brand small"><img src="logo.svg" alt="" width="24" height="24"><b>Roamies</b></span>
     <span>Made by Birat Datta</span>
-    <nav aria-label="Legal"><a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a></nav>
+    <nav aria-label="More"><a href="/gallery">Trip gallery</a><a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a></nav>
   </footer>
 </main>
 
@@ -239,6 +239,7 @@
       <div class="sec-head"><h2 class="h1">Trip tickets</h2><span class="hint" id="ticketsCount" style="margin:0"></span></div>
       <div class="ticket-shelf" id="ticketShelf"></div>
     </div>
+    <div id="wrapHome"></div>
 
     <div class="search-row">
       <div class="search-wrap grow">
@@ -325,6 +326,7 @@
     <div class="money-side">
       <div class="money-sum" id="moneySum"></div>
       <button id="addExpense" class="btn orange big"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 5v14M5 12h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>Add an expense</button>
+      <button id="scanExpense" class="btn ghost big scan-quick"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8.5 9h7M8.5 12h7M8.5 15h4"/></svg>Scan a bill</button>
       <div id="settleBox"></div>
     </div>
     <div class="money-main">
@@ -388,6 +390,7 @@
     </div>
       <div id="shareCard"></div>
       <div id="copyCard"></div>
+      <div id="wrapCard"></div>
       <div class="card-soft danger-card">
       <h2 class="h2">Leave or delete</h2>
       <p class="hint" id="dangerHint"></p>

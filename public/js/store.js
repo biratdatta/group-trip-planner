@@ -60,6 +60,9 @@ export class RemoteStore {
   pushUnsubscribe(endpoint) { return call("POST", "push/unsubscribe", { endpoint }); }
   pushTest() { return call("POST", "push/test", {}); }
   setPublic(id, on) { return call("PUT", `trips/${id}/public`, { on }).then((d) => d.token); }
+  setGallery(id, on, blurb) { return call("PUT", `trips/${id}/gallery`, { on, blurb }); }
+  ideas(id) { return call("GET", `trips/${id}/ideas`).then((d) => d.ideas || []); }
+  setRating(id, placeId, stars) { return call("PUT", `trips/${id}/ratings/${encodeURIComponent(placeId)}`, { stars }); }
   copyTrip(id, name) { return call("POST", `trips/${id}/copy`, { name }); }
   copyFromPublic(token) { return call("POST", `public/${token}/copy`, {}); }
   adminStats() { return call("GET", "admin"); }
@@ -140,7 +143,7 @@ export class DemoStore {
     out.trip.isOrganizer = true;
     out.trip.isOwner = true;
     out.trip.myRole = "owner";
-    out.visits ||= []; out.docs ||= []; out.packing ||= []; out.notes ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
+    out.visits ||= []; out.docs ||= []; out.packing ||= []; out.notes ||= []; out.ratings ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
     out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
@@ -171,6 +174,9 @@ export class DemoStore {
   async locations() { return this._loc && this._loc.until > new Date().toISOString() ? [this._loc] : []; }
   async startDoc() { throw new Error("Documents are kept in Google Drive, so they work on the live app, not in the demo"); }
   async setPublic() { throw new Error("View-only links work on the live app, not in the demo"); }
+  async setGallery() { throw new Error("The gallery works on the live app, not in the demo"); }
+  async ideas() { return [{ name: "Calangute Beach", category: "beach", lat: 15.544, lon: 73.755, address: "Calangute, North Goa", sourceId: "demo-calangute-beach", groups: 6, yes: 21, rating: 4.4, ratings: 9 }, { name: "Reis Magos Fort", category: "sight", lat: 15.4965, lon: 73.809, address: "Verem, North Goa", sourceId: "demo-reis-magos-fort", groups: 3, yes: 8, rating: 4.7, ratings: 4 }, { name: "Cafe breakfast, Assagao", category: "food", lat: 15.593, lon: 73.765, address: "Assagao, North Goa", sourceId: "demo-cafe-breakfast-assagao", groups: 2, yes: 6, rating: null, ratings: 0 }]; }
+  setRating(id, placeId, stars, name) { return this._with(id, (t) => { t.ratings = (t.ratings || []).filter((r) => !(r.place_id === placeId && r.member === name)); if (stars) t.ratings.push({ place_id: placeId, member: name, stars }); }); }
   async copyTrip() { throw new Error("Copying works on the live app, not in the demo"); }
   async copyFromPublic() { throw new Error("Copying works on the live app, not in the demo"); }
   async media() { return { demo: true, drive: null, items: [] }; }
