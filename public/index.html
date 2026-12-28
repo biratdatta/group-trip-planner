@@ -10,6 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="Roamies">
 <meta name="theme-color" content="#ffffff">
+<script src="js/theme.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="vendor/leaflet.css">
@@ -360,6 +361,8 @@
         <button class="btn orange" type="submit">Save changes</button>
       </form>
     </div>
+      <div id="shareCard"></div>
+      <div id="copyCard"></div>
       <div class="card-soft danger-card">
       <h2 class="h2">Leave or delete</h2>
       <p class="hint" id="dangerHint"></p>
@@ -369,6 +372,8 @@
     <div class="trip-part" id="tripYou">
       <h2 class="h1 trip-h">Your settings</h2>
       <div id="notifCardYou"></div>
+      <div id="themeCard"></div>
+      <div id="adminCard"></div>
       <div class="card-soft row-between">
       <div><small class="hint">You're voting as</small><b id="meName" class="big-name"></b></div>
       <button id="renameMe" class="btn ghost">Change</button>

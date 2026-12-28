@@ -56,6 +56,10 @@ export class RemoteStore {
   pushSubscribe(sub, tz) { return call("POST", "push/subscribe", { ...sub, tz }); }
   pushUnsubscribe(endpoint) { return call("POST", "push/unsubscribe", { endpoint }); }
   pushTest() { return call("POST", "push/test", {}); }
+  setPublic(id, on) { return call("PUT", `trips/${id}/public`, { on }).then((d) => d.token); }
+  copyTrip(id, name) { return call("POST", `trips/${id}/copy`, { name }); }
+  copyFromPublic(token) { return call("POST", `public/${token}/copy`, {}); }
+  adminStats() { return call("GET", "admin"); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
   setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
@@ -155,6 +159,9 @@ export class DemoStore {
   async shareLocation(id, loc, name) { this._loc = { member: name, lat: loc.lat, lon: loc.lon, acc: loc.acc, updated_at: new Date().toISOString(), until: loc.minutes ? new Date(Date.now() + loc.minutes * 60000).toISOString() : this._loc?.until }; return { ok: true, until: this._loc.until }; }
   async stopLocation() { this._loc = null; return { ok: true }; }
   async locations() { return this._loc && this._loc.until > new Date().toISOString() ? [this._loc] : []; }
+  async setPublic() { throw new Error("View-only links work on the live app, not in the demo"); }
+  async copyTrip() { throw new Error("Copying works on the live app, not in the demo"); }
+  async copyFromPublic() { throw new Error("Copying works on the live app, not in the demo"); }
   async media() { return { demo: true, drive: null, items: [] }; }
   removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
   letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }

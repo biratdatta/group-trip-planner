@@ -497,6 +497,65 @@ function liveFocusFriends() {
   bigMap.fitBounds(b.pad(0.4), { maxZoom: 16 });
 }
 
+// ---- visitor counter (no cookies): one count per page type per load ----
+const hitDone = new Set();
+function hit(p) {
+  if (hitDone.has(p) || S.store?.demo) return; hitDone.add(p);
+  fetch("/api/hit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ p }), keepalive: true }).catch(() => {});
+}
+
+// ---- view-only page link (organizers) and copying a trip ----
+function renderShareCard() {
+  const box = $("shareCard"); if (!box) return;
+  if (!isOrg()) { box.innerHTML = ""; return; }
+  const t = S.data.trip.shareToken;
+  const url = t ? `${location.origin}/v/${t}` : "";
+  box.innerHTML = `<div class="card-soft share-card">
+    <div class="pk-top"><span class="x-ico">${I.route}</span><div class="grow"><h2 class="h2">View-only page</h2><p class="hint">A page anyone with the link can open without signing in: the day plan and map. No names, money or votes are shown.</p></div></div>
+    ${t ? `<div class="copy-row"><input class="pill-input plain" readonly value="${esc(url)}" id="shareUrl"><button class="btn orange" id="shareCopy">Copy</button></div>
+      <div class="share-acts"><a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">Open page</a><button class="btn ghost danger" id="shareOff">Turn off link</button></div>`
+      : `<button class="btn orange" id="shareOn">Make a view-only link</button>`}
+  </div>`;
+  $("shareOn")?.addEventListener("click", (e) => busy(e.currentTarget, async () => { await S.store.setPublic(S.tripId, true); await reload(); toast("Link made. Copy it and send it to anyone."); }));
+  $("shareCopy")?.addEventListener("click", () => copy(url));
+  $("shareOff")?.addEventListener("click", (e) => { const b = e.currentTarget; if (!confirmInline(b, "Tap again to turn off")) return; busy(b, async () => { await S.store.setPublic(S.tripId, false); await reload(); toast("Link turned off. It won't open any more."); }); });
+}
+function renderCopyCard() {
+  const box = $("copyCard"); if (!box) return;
+  box.innerHTML = `<div class="card-soft copy-card"><div class="pk-top"><span class="x-ico">${I.spark}</span><div class="grow"><h2 class="h2">Use this plan again</h2><p class="hint">Make your own trip with the same places and days, for another group or another time. Votes, money and people aren't copied.</p></div></div><button class="btn ghost" id="copyTripBtn">Make a copy</button></div>`;
+  $("copyTripBtn").onclick = () => dialog(`<h2 class="h2">Make a copy</h2><form id="copyForm" autocomplete="off"><label>Name of the new trip <input id="copyName" class="pill-input plain" maxlength="80" value="${esc(`${S.data.trip.name} (copy)`)}"></label><div class="dlg-actions"><button type="button" class="btn ghost" id="copyCancel">Cancel</button><button class="btn orange" type="submit">Make copy</button></div></form>`, (close) => {
+    $("copyCancel").onclick = close;
+    $("copyForm").onsubmit = (e) => { e.preventDefault(); busy(e.target.querySelector("[type=submit]"), async () => { const r = await S.store.copyTrip(S.tripId, $("copyName").value.trim()); close(); location.hash = r.id; toast("Your copy is ready. Invite people and change anything."); }); };
+  });
+}
+async function copyFromLink(token) {
+  try {
+    const r = await S.store.copyFromPublic(token);
+    history.replaceState(null, "", location.pathname + "#" + r.id);
+    toast("Your copy of the plan is ready. Invite your friends!", 4200);
+    openTrip(r.id);
+  } catch (e) { toast(e.message || "Couldn't copy that plan"); history.replaceState(null, "", location.pathname); showHome(); }
+}
+
+// ---- theme: auto / light / dark ----
+function applyTheme(t) {
+  try { localStorage.setItem("gtp-theme", t); } catch {}
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#121417" : "#ffffff";
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { let t = "auto"; try { t = localStorage.getItem("gtp-theme") || "auto"; } catch {} if (t === "auto") applyTheme("auto"); });
+function renderThemeCard() {
+  const box = $("themeCard"); if (!box) return;
+  let t = "auto"; try { t = localStorage.getItem("gtp-theme") || "auto"; } catch {}
+  box.innerHTML = `<div class="card-soft row-between theme-card"><div><b>Appearance</b><small class="hint" style="display:block;margin:2px 0 0">Auto follows your phone</small></div><div class="seg" id="themeSeg"><button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button></div></div>`;
+  box.querySelectorAll("[data-t]").forEach((b) => { b.classList.toggle("on", b.dataset.t === t); b.onclick = () => { applyTheme(b.dataset.t); renderThemeCard(); }; });
+}
+function renderAdminCard() {
+  const box = $("adminCard"); if (!box) return;
+  box.innerHTML = S.user?.admin ? `<a class="card-soft row-between admin-link" href="/admin.html"><div><b>Admin</b><small class="hint" style="display:block;margin:2px 0 0">Visitors, sign-ups, people and trips</small></div><span class="link">Open ›</span></a>` : "";
+}
+
 // ---- Offline ----
 function renderOffline() {
   const off = !navigator.onLine;
@@ -1091,6 +1150,7 @@ function render() {
   renderPlanParts();
   renderGroup();
   renderNotifCard($("notifCardYou"));
+  renderShareCard(); renderCopyCard(); renderThemeCard(); renderAdminCard();
   wirePeople();
   renderMoney();
   renderSettings();
@@ -2934,7 +2994,10 @@ async function signOut() {
 function route() {
   const id = location.hash.replace(/^#/, "").toLowerCase();
   // The public page: signed-out visitors, or anyone at #about.
-  if (id === "about" || (authOn() && !S.user)) return showSignIn();
+  if (id === "about" || (authOn() && !S.user)) { hit("landing"); return showSignIn(); }
+  hit("app");
+  // #copy=<link>: "Use this plan" from a view-only page (after signing in)
+  if (id.startsWith("copy=")) return copyFromLink(id.slice(5));
   if (/^[a-z0-9]{6,12}$/.test(id)) openTrip(id);
   else showHome();
 }

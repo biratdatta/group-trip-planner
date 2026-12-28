@@ -2,6 +2,7 @@
 import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
 import { authUrl, exchangeCode, accessToken, seal, ensureFolder, startUpload, fileInfo, trashFile, fetchMedia, fetchThumb } from "./drive.js";
 import { dayFor, placeFor, folderFor } from "../public/js/media.js";
+import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
@@ -135,7 +136,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -158,6 +159,7 @@ const UPGRADES = [
   "ALTER TABLE members ADD COLUMN role TEXT",
   // Where this member's uploads go: NULL = the trip's Drive, "me" = their own Drive
   "ALTER TABLE members ADD COLUMN media_dest TEXT",
+  ...MORE_UPGRADES,
 ];
 
 let schemaReady = false;
@@ -375,6 +377,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       isOwner,
       myRole,
       organizer: trip.owner_id ? (organizer?.name || null) : null,
+      shareToken: canRun ? (trip.share_token || null) : undefined,
     },
     places: places.results,
     votes: votes.results,
@@ -533,7 +536,7 @@ async function handleApi(request, env) {
     try { claims = await verifyGoogleIdToken(body.credential, env.GOOGLE_CLIENT_ID); }
     catch (e) { return bad(e.message || "Sign-in failed", 401); }
     const token = await createSession(db, claims);
-    const res = json({ user: { name: claims.name || claims.email, email: claims.email || null, picture: claims.picture || null } });
+    const res = json({ user: { name: claims.name || claims.email, email: claims.email || null, picture: claims.picture || null, admin: isAdmin(env, { email: claims.email }) } });
     res.headers.append("set-cookie", sessionCookie(url, token));
     return res;
   }
@@ -546,9 +549,33 @@ async function handleApi(request, env) {
   }
   if (parts[0] === "me" && method === "GET") {
     if (!authOn) return json({ auth: false, user: null });
-    return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture } }) : bad("Sign in first", 401);
+    return user ? json({ auth: true, user: { name: user.name, email: user.email, picture: user.picture, admin: isAdmin(env, user) } }) : bad("Sign in first", 401);
+  }
+  // POST /api/hit {p: "landing" | "app" | "view"} -> visitor counter (no cookies, no sign-in needed)
+  if (parts[0] === "hit" && method === "POST") {
+    if (await allowed(env.WRITE_LIMITER, "hit:" + (request.headers.get("cf-connecting-ip") || "local"))) await recordHit(db, env, request, await request.json().catch(() => ({})));
+    return json({ ok: true });
+  }
+  // GET /api/public/:token -> a trip's view-only page (only if the organizer turned the link on)
+  if (parts[0] === "public" && parts[1] && !parts[2] && method === "GET") {
+    const data = await publicTrip(db, parts[1]);
+    if (data) return json(data);
+    return (await allowed(env.AUTH_LIMITER, "pubmiss:" + (request.headers.get("cf-connecting-ip") || "local"))) ? bad("This link isn't shared any more", 404) : bad("Too many wrong links. Wait a minute.", 429);
   }
   if (authOn && !user) return bad("Sign in first", 401);
+  // POST /api/public/:token/copy -> make my own trip from a shared plan
+  if (parts[0] === "public" && parts[2] === "copy" && method === "POST") {
+    if (!user) return bad("Sign in first", 401);
+    const src = /^[a-z0-9]{16}$/.test(parts[1]) && await db.prepare("SELECT id FROM trips WHERE share_token = ?").bind(parts[1]).first();
+    if (!src) return bad("This link isn't shared any more", 404);
+    const made = await copyTrip(db, src.id, user, memberName, randomId(12));
+    return json(made, 201);
+  }
+  // GET /api/admin -> numbers for the app's owner (emails in ADMIN_EMAILS)
+  if (parts[0] === "admin" && method === "GET") {
+    if (!isAdmin(env, user)) return bad("Not found", 404);
+    return json(await adminStats(db));
+  }
   if (method !== "GET" && !(await allowed(env.WRITE_LIMITER, user?.id || request.headers.get("cf-connecting-ip") || "local")))
     return bad("You're making changes very fast. Wait a minute and try again.", 429);
 
@@ -817,6 +844,20 @@ async function handleApi(request, env) {
       return json({ ok: true });
     }
     return bad("Not found", 404);
+  }
+
+  // PUT /api/trips/:id/public {on} -> organizer turns the view-only link on or off
+  if (parts[2] === "public" && method === "PUT") {
+    if (!isOrganizer) return organizerOnly();
+    const token = await setPublic(db, tripId, body.on === true);
+    await bump(db, tripId).run();
+    return json({ token });
+  }
+  // POST /api/trips/:id/copy {name} -> a new trip of my own with the same places and plan
+  if (parts[2] === "copy" && method === "POST") {
+    if (!user) return bad("Sign in first", 401);
+    if (!me) return bad("Join the trip first");
+    return json(await copyTrip(db, tripId, user, memberName, randomId(12), text(body.name, 80) || null), 201);
   }
 
   // Packing list, polls, place comments, reminders, live location
@@ -1189,6 +1230,8 @@ export default {
         return bad("Something went wrong on the server", 500);
       }
     }
+    // /v/<link> -> the view-only trip page (the page reads the link from the address)
+    if (url.pathname.startsWith("/v/")) return env.ASSETS.fetch(new Request(new URL("/view", url), { headers: request.headers }));
     return env.ASSETS.fetch(request);
   },
   // Every 5 minutes (see "triggers" in wrangler.jsonc): send due reminders and the morning note

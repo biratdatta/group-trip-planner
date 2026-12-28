@@ -1,6 +1,7 @@
 // Packing list, quick polls, comments on places, reminders (with phone notifications)
 // and live location. Tables are only ever added, never changed.
 import { sendPush, vapidPublic, pushHostOk } from "./push.js";
+import { rainHours, rainText, OUTDOOR } from "./more.js";
 
 export const EXTRA_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS packing (
@@ -236,14 +237,15 @@ async function deliver(env, db, subs, message) {
     if (r === "gone") await db.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(s.endpoint).run();
   }
 }
-export function morningNote(trip, places, dayIndex) {
+export function morningNote(trip, places, dayIndex, rain = []) {
   const plan = trip.plan_json ? JSON.parse(trip.plan_json) : null;
   const d = plan?.days?.[dayIndex];
   const names = (d?.stops || []).map((id) => places.find((p) => p.id === id)?.name).filter(Boolean);
   const body = names.length
     ? `Today: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`
     : "No places planned for today yet. Open the trip to pick some.";
-  return { title: `Day ${dayIndex + 1} of ${trip.name}`, body, url: `/#${trip.id}` };
+  const outdoor = (d?.stops || []).map((id) => places.find((p) => p.id === id)).filter((p) => p && OUTDOOR.includes(p.category)).map((p) => p.name);
+  return { title: `Day ${dayIndex + 1} of ${trip.name}`, body: body + rainText(rain, outdoor), url: `/#${trip.id}` };
 }
 export async function runScheduled(env) {
   const db = env.DB;
@@ -257,7 +259,8 @@ export async function runScheduled(env) {
     await deliver(env, db, await subsForTrip(db, r.trip_id), { title: r.trip_name, body: r.text, url: `/#${r.trip_id}` });
   }
   // 2) at about 8 am on each phone's own clock, on trip days: what's planned today
-  const rows = (await db.prepare(`SELECT s.endpoint, s.p256dh, s.auth, s.tz_offset, s.user_id, t.id AS trip_id, t.name, t.start_date, t.days, t.plan_json
+  const rainCache = new Map();
+  const rows = (await db.prepare(`SELECT s.endpoint, s.p256dh, s.auth, s.tz_offset, s.user_id, t.id AS trip_id, t.name, t.start_date, t.days, t.plan_json, t.center_lat, t.center_lon
       FROM push_subs s JOIN members m ON m.user_id = s.user_id JOIN trips t ON t.id = m.trip_id
       WHERE t.start_date IS NOT NULL AND t.plan_json IS NOT NULL`).all()).results;
   for (const row of rows) {
@@ -268,8 +271,10 @@ export async function runScheduled(env) {
     if (!(idx >= 0 && idx < row.days)) continue;
     const fresh = await db.prepare("INSERT OR IGNORE INTO digest_sent (trip_id, user_id, day) VALUES (?, ?, ?)").bind(row.trip_id, row.user_id, day).run();
     if (!fresh.meta?.changes) continue;
-    const places = (await db.prepare("SELECT id, name FROM places WHERE trip_id = ?").bind(row.trip_id).all()).results;
-    const note = morningNote({ id: row.trip_id, name: row.name, plan_json: row.plan_json }, places, idx);
+    const places = (await db.prepare("SELECT id, name, category FROM places WHERE trip_id = ?").bind(row.trip_id).all()).results;
+    const rk = `${row.trip_id}|${day}`;
+    if (!rainCache.has(rk)) rainCache.set(rk, await rainHours(row.center_lat, row.center_lon, day));
+    const note = morningNote({ id: row.trip_id, name: row.name, plan_json: row.plan_json }, places, idx, rainCache.get(rk));
     const others = rows.filter((x) => x.user_id === row.user_id && x.trip_id === row.trip_id);
     await deliver(env, db, others, note);
   }
