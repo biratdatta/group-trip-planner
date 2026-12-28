@@ -245,12 +245,13 @@ async function loadForecast() {
   if (S.fcP?.key === key) return S.fcP.p;
   const p = (async () => {
     try {
-      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=16&timezone=auto`);
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(3)}&longitude=${loc.lon.toFixed(3)}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=16&timezone=auto`);
       if (!r.ok) throw new Error("weather");
       const d = await r.json();
       const data = {
         now: d.current ? { temp: Math.round(d.current.temperature_2m), kind: WX_KIND(d.current.weather_code), time: d.current.time } : null,
-        days: (d.daily?.time || []).map((t, i) => ({ date: t, kind: WX_KIND(d.daily.weather_code[i]), max: Math.round(d.daily.temperature_2m_max[i]), min: Math.round(d.daily.temperature_2m_min[i]), rain: d.daily.precipitation_probability_max[i] ?? null })),
+        days: (d.daily?.time || []).map((t, i) => ({ date: t, kind: WX_KIND(d.daily.weather_code[i]), max: Math.round(d.daily.temperature_2m_max[i]), min: Math.round(d.daily.temperature_2m_min[i]), rain: d.daily.precipitation_probability_max[i] ?? null,
+          sunrise: d.daily.sunrise?.[i]?.slice(11, 16) || null, sunset: d.daily.sunset?.[i]?.slice(11, 16) || null, uv: d.daily.uv_index_max?.[i] ?? null, wind: d.daily.wind_speed_10m_max?.[i] != null ? Math.round(d.daily.wind_speed_10m_max[i]) : null })),
         hours: (d.hourly?.time || []).map((t, i) => ({ date: t.slice(0, 10), h: +t.slice(11, 13), temp: Math.round(d.hourly.temperature_2m[i]), rain: d.hourly.precipitation_probability[i] ?? 0, kind: WX_KIND(d.hourly.weather_code[i]) })),
       };
       S.fc = { key, at: Date.now(), data };
@@ -282,25 +283,50 @@ function renderWxStrip() {
   const v = wxDays(fc);
   if (v.mode === "over" || !fc.now) { box.innerHTML = ""; return; }
   const place = S.data.trip.destination.split(",")[0];
-  const chips = v.list.slice(0, 7).map((x) => `<span class="wx-chip${(x.f.rain ?? 0) >= 60 ? " wet" : ""}">${x.i != null ? `<small>Day ${x.i + 1}</small>` : ""}<small>${esc(dayShort(x.date))}</small>${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${(x.f.rain ?? 0) >= 30 ? `${x.f.rain}% rain` : `${x.f.min}° low`}</small></span>`).join("");
+  const chips = v.list.slice(0, 7).map((x) => `<span class="wx-chip${(x.f.rain ?? 0) >= 60 ? " wet" : ""}" data-wxday="${x.date}">${x.i != null ? `<small>Day ${x.i + 1}</small>` : ""}<small>${esc(dayShort(x.date))}</small>${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${(x.f.rain ?? 0) >= 30 ? `${x.f.rain}% rain` : `${x.f.min}° low`}</small></span>`).join("");
   box.innerHTML = `<button class="wx-strip" id="wxOpen" aria-label="Weather forecast">
     <span class="wx-now">${WX_ICON[fc.now.kind] || WX_ICON.sun}<span><b>${fc.now.temp}° ${WX_WORD[fc.now.kind]}</b><small>in ${esc(place)} now</small></span></span>
     ${chips ? `<span class="wx-chips">${chips}</span>` : `<span class="wx-later">${v.mode === "later" ? `Forecast for your trip shows about 2 weeks before ${esc(new Date(v.first + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }))}` : ""}</span>`}
   </button>`;
-  $("wxOpen").onclick = openForecast;
+  $("wxOpen").onclick = (e) => { const c = e.target.closest("[data-wxday]"); openForecast(c ? c.dataset.wxday : null); };
 }
-function openForecast() {
+// One weather card: pick a day, see that day hour by hour
+function openForecast(pick) {
   const fc = S.fc?.data; if (!fc) return;
   const v = wxDays(fc);
   const list = v.list.length ? v.list : fc.days.slice(0, 7).map((f) => ({ date: f.date, f }));
-  const today = isoDay(new Date());
-  const hours = fc.hours.filter((h) => h.date === (v.mode === "trip" && v.list[0] ? v.list[0].date : today) && h.h >= 7 && h.h <= 22);
-  dialog(`<h2 class="h2">Weather in ${esc(S.data.trip.destination.split(",")[0])}</h2>
-    ${hours.length ? `<p class="fs-lbl">${v.mode === "trip" && v.list[0].date !== today ? esc(dayShort(v.list[0].date)) : "Today"}, hour by hour</p><div class="wx-hours">${hours.map((h) => `<span class="${h.rain >= 60 ? "wet" : ""}"><small>${esc(hh12(h.h))}</small>${WX_ICON[h.kind] || WX_ICON.sun}<b>${h.temp}°</b><small>${h.rain}%</small></span>`).join("")}</div>` : ""}
-    <p class="fs-lbl">${v.mode === "trip" ? "Your trip days" : "Next days"}</p>
-    <ul class="wx-days">${list.map((x) => `<li class="${(x.f.rain ?? 0) >= 60 ? "wet" : ""}"><span class="wx-d"><b>${x.i != null ? `Day ${x.i + 1}` : esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long" }))}</b><small>${esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}</small></span>${WX_ICON[x.f.kind] || WX_ICON.sun}<span class="grow">${WX_WORD[x.f.kind]}</span><span class="wx-r">${x.f.rain ?? "–"}% rain</span><b>${x.f.max}°</b><small>${x.f.min}°</small></li>`).join("")}</ul>
-    <p class="hint">From Open-Meteo, for ${esc(S.data.trip.base ? S.data.trip.base.name : S.data.trip.destination)}.</p>
-    <div class="dlg-actions"><button class="btn ghost" id="wxClose">Done</button></div>`, (close) => ($("wxClose").onclick = close));
+  let sel = list.find((x) => x.date === pick)?.date || list[0]?.date;
+  const uvWord = (u) => (u == null ? "" : u < 3 ? "low" : u < 6 ? "moderate" : u < 8 ? "high" : "very high");
+  const nowIso = isoDay(new Date()), nowH = new Date().getHours();
+  const draw = () => {
+    const day = list.find((x) => x.date === sel), f = day.f;
+    const hours = fc.hours.filter((h) => h.date === sel && h.h >= 6 && h.h <= 23 && (sel !== nowIso || h.h >= nowH));
+    const wetHours = hours.filter((h) => h.rain >= 60).map((h) => h.h);
+    const title = day.i != null ? `Day ${day.i + 1}` : new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long" });
+    $("dialogBody").innerHTML = `<div class="wxc">
+      <div class="wxc-head"><h2 class="h2">Weather in ${esc(S.data.trip.destination.split(",")[0])}</h2><button class="round sm" id="wxClose" aria-label="Close">${X_ICON}</button></div>
+      <div class="wxc-days" role="tablist">${list.map((x) => `<button role="tab" aria-selected="${x.date === sel}" class="wxc-day${x.date === sel ? " on" : ""}${(x.f.rain ?? 0) >= 60 ? " wet" : ""}" data-sel="${x.date}">
+        <small>${x.i != null ? `Day ${x.i + 1}` : esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" }))}</small><small>${esc(new Date(x.date + "T12:00:00").toLocaleDateString(undefined, { weekday: x.i != null ? "short" : undefined, day: "numeric", month: x.i != null ? undefined : "short" }))}</small>
+        ${WX_ICON[x.f.kind] || WX_ICON.sun}<b>${x.f.max}°</b><small>${x.f.min}°</small></button>`).join("")}</div>
+      <div class="wxc-main${(f.rain ?? 0) >= 60 ? " wet" : ""}">
+        <div class="wxc-big">${WX_ICON[f.kind] || WX_ICON.sun}<div><span class="wxc-temp">${f.max}°<small> / ${f.min}°</small></span><b>${title} · ${WX_WORD[f.kind]}</b><small>${esc(new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</small></div></div>
+        <div class="wxc-facts">
+          <div><small>Rain</small><b>${f.rain ?? "–"}%</b></div>
+          ${f.wind != null ? `<div><small>Wind</small><b>${f.wind} km/h</b></div>` : ""}
+          ${f.uv != null ? `<div><small>UV</small><b>${Math.round(f.uv)} <span>${uvWord(f.uv)}</span></b></div>` : ""}
+          ${f.sunrise ? `<div><small>Sunrise</small><b>${esc(fromMin(toMin(f.sunrise)))}</b></div>` : ""}
+          ${f.sunset ? `<div><small>Sunset</small><b>${esc(fromMin(toMin(f.sunset)))}</b></div>` : ""}
+        </div>
+        ${wetHours.length ? `<p class="wxc-note">🌧 Rain likely around ${esc(hh12(wetHours[0]))}–${esc(hh12(wetHours[wetHours.length - 1] + 1))}. Keep outdoor plans for the dry hours.</p>` : (f.uv ?? 0) >= 8 ? `<p class="wxc-note">☀️ Strong sun. Sunscreen and water for the beach.</p>` : ""}
+      </div>
+      ${hours.length ? `<p class="fs-lbl">${sel === nowIso ? "Rest of today" : "Hour by hour"}</p><div class="wx-hours">${hours.map((h) => `<span class="${h.rain >= 60 ? "wet" : ""}"><small>${esc(hh12(h.h))}</small>${WX_ICON[h.kind] || WX_ICON.sun}<b>${h.temp}°</b><small>${h.rain}% rain</small></span>`).join("")}</div>` : `<p class="hint">Hour-by-hour shows closer to the day.</p>`}
+      <p class="hint wxc-src">Forecast from Open-Meteo for ${esc(S.data.trip.base ? S.data.trip.base.name : S.data.trip.destination)}.</p>
+    </div>`;
+    $("wxClose").onclick = () => ($("dialog").hidden = true);
+    $("dialogBody").querySelectorAll("[data-sel]").forEach((b) => (b.onclick = () => { sel = b.dataset.sel; draw(); }));
+    $("dialogBody").querySelector(".wxc-day.on")?.scrollIntoView({ inline: "center", block: "nearest" });
+  };
+  dialog("", () => {}); draw();
 }
 
 // ---- One-tap rain swaps within a day: an outdoor stop in rainy hours trades places with an indoor one ----
@@ -669,7 +695,10 @@ function renderPolls() {
     <div class="sec-head"><h2 class="h1">Polls</h2><button class="link" id="pollNew">+ Ask the group</button></div>
     <div class="polls">${open.map(pollCard).join("")}</div>
     ${closed.length ? `<button class="link poll-more" id="pollClosedT">${S.showClosedPolls ? "Hide" : "Show"} ${closed.length} closed poll${closed.length > 1 ? "s" : ""}</button>${S.showClosedPolls ? `<div class="polls">${closed.map(pollCard).join("")}</div>` : ""}` : ""}`
-    : `<button class="poll-cta" id="pollNew"><span class="x-ico">${XI.poll}</span><span class="grow"><b>Can't agree on something?</b><small>Ask the group: dates, dinner spot, what time to leave</small></span><span class="poll-cta-go">Ask</span></button>`;
+    : "";
+  const openN = open.length;
+  $("pollQuick").innerHTML = `${XI.poll}<span>${openN ? `Polls · ${openN}` : "Poll"}</span>`;
+  $("pollQuick").title = openN ? "See the open polls" : "Can't agree on something? Ask the group";
 }
 function pollCard(p) {
   const total = p.votes.length, mine = p.votes.find((v) => v.member === S.me)?.choice;
@@ -1709,7 +1738,11 @@ function renderHome() {
   $("filterNote").hidden = !nf;
   $("filterNote").innerHTML = nf ? `Showing ${shown.length} of ${rows.length} · ${esc(pfSummary(pf))} <button class="link" id="pfClearHome">Clear</button>` : "";
   document.querySelectorAll("#pfClearHome").forEach((b) => b.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); }));
-  $("allGrid").innerHTML = shown.length ? shown.map(({ p, t }, i) => `
+  // Show the first few; a "View all" tile opens the rest right here
+  const cap = matchMedia("(min-width: 1024px)").matches ? 7 : 5;
+  const capped = !S.allOpen && shown.length > cap + 1;
+  const visible = capped ? shown.slice(0, cap) : shown;
+  $("allGrid").innerHTML = visible.length ? visible.map(({ p, t }, i) => `
     <article class="gcard ${t.status}" data-id="${esc(p.id)}" style="--i:${Math.min(i, 12)}">
       <span class="pill ${t.status}">${statusWord(t.status)}</span>
       <button class="heart ${myVote(p.id) > 0 ? "on" : ""}" data-heart="${esc(p.id)}" aria-label="Vote yes for ${esc(p.name)}" aria-pressed="${myVote(p.id) > 0}">${I.heart}</button>
@@ -1718,8 +1751,13 @@ function renderHome() {
       <div class="small">${esc(CATEGORIES[p.category])}</div>
       <div class="small">${I.people}${t.yes} yes · ${t.no} no</div>
       <button class="show" data-open="${esc(p.id)}">Show details</button>
-    </article>`).join("") : `<div class="empty-state">${places.length ? (pfCount(pf) ? `<b>No places match this filter</b><button class="link" data-pfclear2>Clear filter</button>` : "No places match.") : "Places your group adds show here."}</div>`;
+    </article>`).join("") + (capped ? `<button class="gcard more-card" id="allMore" style="--i:${cap}">
+      <span class="more-faces">${shown.slice(cap, cap + 3).map(({ p }) => `<span class="more-art">${placeArt(p)}</span>`).join("")}</span>
+      <b>View all ${shown.length}</b><span class="small">${shown.length - cap} more place${shown.length - cap === 1 ? "" : "s"}</span><span class="more-go">See all ›</span></button>`
+      : S.allOpen && shown.length > cap + 1 ? `<button class="link all-less" id="allLess">Show fewer</button>` : "") : `<div class="empty-state">${places.length ? (pfCount(pf) ? `<b>No places match this filter</b><button class="link" data-pfclear2>Clear filter</button>` : "No places match.") : "Places your group adds show here."}</div>`;
   $("allGrid").querySelector("[data-pfclear2]")?.addEventListener("click", (e) => { e.stopPropagation(); pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
+  $("allMore")?.addEventListener("click", (e) => { e.stopPropagation(); S.allOpen = true; renderHome(); });
+  $("allLess")?.addEventListener("click", (e) => { e.stopPropagation(); S.allOpen = false; renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); });
 }
 
 async function castVote(placeId, value) {
@@ -3321,6 +3359,8 @@ function crewHtml() {
 }
 function wireTrip() {
   wirePacking(); wireReminders(); wirePolls(); wireDocs();
+  // Poll button next to People: opens the polls if there are open ones, otherwise asks a new question
+  $("pollQuick").onclick = () => { const open = (S.data.polls || []).some((p) => !p.closed); if (open) $("pollsBox").scrollIntoView({ behavior: "smooth", block: "start" }); else pollDialog(); };
   $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };
   $("liveBtn").onclick = liveDialog;
   $("liveCount").onclick = liveFocusFriends;
@@ -3339,7 +3379,7 @@ function wireTrip() {
   $("shareBtn").onclick = share;
   $("copyLink").onclick = () => copy(shareUrl());
   $("filterBtn").onclick = openFilter;
-  $("viewAll").onclick = () => { pfSet({ ...PF_DEFAULT }); renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); };
+  $("viewAll").onclick = () => { pfSet({ ...PF_DEFAULT }); S.allOpen = true; renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); };
   $("homeFilter").onclick = () => openFilterSheet();
   $("ideasBtn").onclick = openIdeasPage;
   $("sortBtn").onclick = () => openSortMenu("home");
