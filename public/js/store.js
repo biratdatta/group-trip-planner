@@ -60,6 +60,10 @@ export class RemoteStore {
   copyTrip(id, name) { return call("POST", `trips/${id}/copy`, { name }); }
   copyFromPublic(token) { return call("POST", `public/${token}/copy`, {}); }
   adminStats() { return call("GET", "admin"); }
+  startDoc(id, meta) { return call("POST", `trips/${id}/docs`, meta); }
+  doneDoc(id, did, fileId) { return call("POST", `trips/${id}/docs/${did}/done`, { fileId }); }
+  updateDoc(id, did, patch) { return call("PUT", `trips/${id}/docs/${did}`, patch); }
+  deleteDoc(id, did) { return call("DELETE", `trips/${id}/docs/${did}`); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
   setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
@@ -133,7 +137,7 @@ export class DemoStore {
     out.trip.isOrganizer = true;
     out.trip.isOwner = true;
     out.trip.myRole = "owner";
-    out.visits ||= []; out.packing ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
+    out.visits ||= []; out.docs ||= []; out.packing ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
     out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
@@ -159,6 +163,7 @@ export class DemoStore {
   async shareLocation(id, loc, name) { this._loc = { member: name, lat: loc.lat, lon: loc.lon, acc: loc.acc, updated_at: new Date().toISOString(), until: loc.minutes ? new Date(Date.now() + loc.minutes * 60000).toISOString() : this._loc?.until }; return { ok: true, until: this._loc.until }; }
   async stopLocation() { this._loc = null; return { ok: true }; }
   async locations() { return this._loc && this._loc.until > new Date().toISOString() ? [this._loc] : []; }
+  async startDoc() { throw new Error("Documents are kept in Google Drive, so they work on the live app, not in the demo"); }
   async setPublic() { throw new Error("View-only links work on the live app, not in the demo"); }
   async copyTrip() { throw new Error("Copying works on the live app, not in the demo"); }
   async copyFromPublic() { throw new Error("Copying works on the live app, not in the demo"); }

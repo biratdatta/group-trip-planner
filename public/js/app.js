@@ -133,13 +133,15 @@ function setPlanPart(part) {
   $("planDays").hidden = part !== "days";
   $("planPacking").hidden = part !== "packing";
   $("planReminders").hidden = part !== "reminders";
+  $("planDocs").hidden = part !== "docs";
   if (part === "packing") renderPacking();
   if (part === "reminders") renderReminders();
+  if (part === "docs") renderDocs();
 }
 function renderPlanParts() {
   const pk = S.data.packing || [], rm = (S.data.reminders || []).filter((r) => !r.sent);
   const unclaimed = pk.filter((x) => !x.claimed_by).length;
-  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button>`;
+  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button><button data-part="docs">Docs${(S.data.docs || []).length ? `<i class="pill-n">${S.data.docs.length}</i>` : ""}</button>`;
   setPlanPart(S.planPart);
 }
 
@@ -217,6 +219,105 @@ function menuBox(title, options) {
     const obs = new MutationObserver(() => { if ($("dialog").hidden) { obs.disconnect(); if (!done) resolve(null); } });
     obs.observe($("dialog"), { attributes: true, attributeFilter: ["hidden"] });
     void close;
+  });
+}
+
+// ---- Trip documents (in the trip's Google Drive) ----
+const DOC_ICON = {
+  tickets: '<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.5a2.5 2.5 0 0 0 0 5V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.5a2.5 2.5 0 0 0 0-5z"/><path d="M14.5 6v12" stroke-dasharray="2 2.4"/></svg>',
+  stay: '<svg viewBox="0 0 24 24"><path d="M3 18V8M3 14h18v4M21 18v-5a3 3 0 0 0-3-3h-7v4"/><circle cx="7" cy="11" r="1.8"/></svg>',
+  ids: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 15.5c.6-1.4 1.7-2 3-2s2.4.6 3 2M14.5 10h3.5M14.5 13h3"/></svg>',
+  other: '<svg viewBox="0 0 24 24"><path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5M9.5 12.5h6M9.5 15.5h6"/></svg>',
+};
+const DOC_CAT = { tickets: "Tickets", stay: "Stay", ids: "IDs & visas", other: "Other" };
+const LOCK = '<svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
+const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const docUrl = (d, what, dl) => `/api/trips/${S.tripId}/docs/${d.id}/${what}${dl ? "?dl=1" : ""}`;
+function renderDocs() {
+  const docs = S.data.docs || [], t = S.data.trip;
+  const head = `<div class="card-soft pk-head"><div class="pk-top"><span class="x-ico">${DOC_ICON.other}</span><div class="grow"><h2 class="h2">Trip documents</h2><p class="hint">Tickets, hotel bookings and ID copies in one place, kept in the trip's Google Drive. Mark a document private and only you and the organizers can open it.</p></div></div>
+    ${S.store.demo ? `<p class="org-note">Documents are kept in Google Drive, so they work on the live app, not in the demo.</p>`
+      : !t.tripDrive ? (isOrg() ? `<p class="hint doc-need">Connect a Google Drive for the trip first. Photos use it too.</p><a class="btn orange" href="/api/drive/connect?trip=${S.tripId}&kind=trip">Connect the trip's Drive</a>` : `<p class="org-note">An organizer needs to connect the trip's Google Drive first (in Photos).</p>`)
+      : `<button class="btn orange doc-add" id="docAdd">${PH_ICON.up}Add a document</button>`}
+  </div>`;
+  const groups = Object.keys(DOC_CAT).map((k) => [k, docs.filter((d) => d.category === k)]).filter(([, l]) => l.length);
+  $("planDocs").innerHTML = head + (docs.length ? groups.map(([k, l]) => `<div class="doc-group"><h3 class="trip-sub">${DOC_CAT[k]} <span class="adm-n">${l.length}</span></h3><ul class="doc-list">${l.map((d) => `
+    <li class="doc-row" data-doc="${esc(d.id)}">
+      <button class="doc-open" data-act="open" aria-label="Open ${esc(d.title)}">
+        <span class="doc-thumb">${DOC_ICON[d.category] || DOC_ICON.other}${/^image\/(jpeg|png|webp|gif)$|^application\/pdf$/.test(d.mime) ? `<img src="${docUrl(d, "thumb")}" alt="" loading="lazy">` : ""}</span>
+        <span class="grow"><b>${esc(d.title)}${d.private ? `<i class="doc-lock" title="Only the person who added it and the organizers can open it">${LOCK}</i>` : ""}</b><small>${esc(d.uploader)} · ${esc(new Date(d.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }))} · ${d.mime === "application/pdf" ? "PDF" : "Photo"}${d.size ? ` · ${fmtSize(d.size)}` : ""}</small></span>
+      </button>
+      ${dots(d.id, 'data-kind="doc"')}
+    </li>`).join("")}</ul></div>`).join("")
+    : t.tripDrive && !S.store.demo ? `<div class="empty-state slim"><b>No documents yet</b>Add train tickets, the hotel booking or anything the group needs on the trip.</div>` : "");
+  // No preview from Drive? Show the icon instead (inline onerror is blocked by the page's security rules)
+  $("planDocs").querySelectorAll(".doc-thumb img").forEach((img) => img.addEventListener("error", () => img.remove(), { once: true }));
+}
+function docDialog(file) {
+  const base = file.name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 100);
+  const guess = /ticket|boarding|pnr|flight|train|bus|irctc/i.test(file.name) ? "tickets" : /hotel|booking|airbnb|stay|resort|hostel/i.test(file.name) ? "stay" : /passport|aadhaar|aadhar|visa|licen[cs]e|\bid\b|pan card/i.test(file.name) ? "ids" : "other";
+  dialog(`<h2 class="h2">Add a document</h2>
+    <form id="docForm" autocomplete="off" class="doc-form">
+      <div class="doc-file">${DOC_ICON.other}<span class="grow"><b>${esc(file.name)}</b><small>${fmtSize(file.size)}</small></span></div>
+      <label>Name <input id="docTitle" class="pill-input plain" maxlength="100" value="${esc(base)}"></label>
+      <div><span class="doc-lbl">What is it?</span><div class="seg wide doc-cats" id="docCats">${Object.entries(DOC_CAT).map(([k, v]) => `<button type="button" data-c="${k}" class="${k === guess ? "on" : ""}">${v}</button>`).join("")}</div></div>
+      <label class="switch"><input type="checkbox" id="docPrivate" ${guess === "ids" ? "checked" : ""}><span></span>Private: only me and the organizers can open it</label>
+      <div class="doc-progress" id="docProg" hidden><i></i></div>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="docCancel">Cancel</button><button class="btn orange" type="submit">Upload</button></div>
+    </form>`, (close) => {
+    let cat = guess, busyUp = false;
+    $("docCancel").onclick = () => { if (!busyUp) close(); };
+    $("docCats").onclick = (e) => { const b = e.target.closest("[data-c]"); if (!b) return; cat = b.dataset.c; $("docCats").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); if (cat === "ids") $("docPrivate").checked = true; };
+    $("docForm").onsubmit = async (e) => {
+      e.preventDefault(); if (busyUp) return;
+      const btn = e.target.querySelector("[type=submit]"); busyUp = true; btn.disabled = true; btn.textContent = "Uploading…";
+      $("docProg").hidden = false;
+      try {
+        const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
+        const { id, uploadUrl } = await S.store.startDoc(S.tripId, { name: file.name, mime, size: file.size, title: $("docTitle").value.trim(), category: cat, private: $("docPrivate").checked });
+        const f = await putFile(uploadUrl, file, (p) => { const bar = $("docProg")?.querySelector("i"); if (bar) bar.style.width = `${Math.round(p * 100)}%`; });
+        await S.store.doneDoc(S.tripId, id, f.id);
+        close(); await reload(); toast("Document added");
+      } catch (err) { toast(err.message || "Upload failed"); busyUp = false; btn.disabled = false; btn.textContent = "Upload"; }
+    };
+  });
+}
+function docEditDialog(d) {
+  dialog(`<h2 class="h2">Edit document</h2><form id="docEdit" class="doc-form" autocomplete="off">
+      <label>Name <input id="deTitle" class="pill-input plain" maxlength="100" value="${esc(d.title)}"></label>
+      <div><span class="doc-lbl">What is it?</span><div class="seg wide doc-cats" id="deCats">${Object.entries(DOC_CAT).map(([k, v]) => `<button type="button" data-c="${k}" class="${k === d.category ? "on" : ""}">${v}</button>`).join("")}</div></div>
+      <label class="switch"><input type="checkbox" id="dePrivate" ${d.private ? "checked" : ""}><span></span>Private: only the person who added it and the organizers</label>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="deCancel">Cancel</button><button class="btn orange" type="submit">Save</button></div></form>`, (close) => {
+    let cat = d.category;
+    $("deCancel").onclick = close;
+    $("deCats").onclick = (e) => { const b = e.target.closest("[data-c]"); if (!b) return; cat = b.dataset.c; $("deCats").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); };
+    $("docEdit").onsubmit = (e) => { e.preventDefault(); busy(e.target.querySelector("[type=submit]"), async () => { await S.store.updateDoc(S.tripId, d.id, { title: $("deTitle").value.trim(), category: cat, private: $("dePrivate").checked }); close(); await reload(); toast("Saved"); }); };
+  });
+}
+function docOpen(d) {
+  if (d.mime === "application/pdf" || !/^image\/(jpeg|png|webp|gif)$/.test(d.mime)) { window.open(docUrl(d, "file", !/^application\/pdf$/.test(d.mime)), "_blank", "noopener"); return; }
+  dialog(`<div class="ph-view"><div class="ph-stage"><img src="${docUrl(d, "file")}" alt="${esc(d.title)}"></div>
+    <div class="ph-info"><div><b>${esc(d.title)}</b><span>${esc(d.uploader)} · ${esc(DOC_CAT[d.category] || "Other")}</span></div><div class="ph-tools"><a class="btn ghost" href="${docUrl(d, "file", true)}">Download</a></div></div></div>`, () => {});
+  $("dialog").classList.add("ph-dialog");
+  const obs = new MutationObserver(() => { if ($("dialog").hidden) { $("dialog").classList.remove("ph-dialog"); obs.disconnect(); } });
+  obs.observe($("dialog"), { attributes: true, attributeFilter: ["hidden"] });
+}
+function wireDocs() {
+  const pick = document.createElement("input"); pick.type = "file"; pick.accept = "application/pdf,image/*"; pick.hidden = true; document.body.appendChild(pick);
+  pick.onchange = () => { const f = pick.files[0]; pick.value = ""; if (!f) return; if (f.size > 25 * 1048576) return toast("Documents can be up to 25 MB"); docDialog(f); };
+  $("planDocs").addEventListener("click", async (e) => {
+    if (e.target.closest("#docAdd")) return pick.click();
+    const row = e.target.closest("[data-doc]"); if (!row) return;
+    const d = (S.data.docs || []).find((x) => x.id === row.dataset.doc); if (!d) return;
+    if (e.target.closest("[data-act=open]")) return docOpen(d);
+    if (e.target.closest("[data-menu]")) {
+      const can = d.mine || isOrg();
+      const pickd = await menuBox(d.title, [["open", "Open"], ["dl", "Download"], ...(can ? [["edit", "Rename or change"], ["del", "Delete", true]] : [])]);
+      if (pickd === "open") docOpen(d);
+      if (pickd === "dl") { const a = document.createElement("a"); a.href = docUrl(d, "file", true); document.body.appendChild(a); a.click(); a.remove(); }
+      if (pickd === "edit") docEditDialog(d);
+      if (pickd === "del") { if (await confirmBox(`${d.title} is moved to the trip Drive's bin and removed for everyone.`, "Delete", { title: "Delete this document?", danger: true })) await busy(null, async () => { await S.store.deleteDoc(S.tripId, d.id); await reload(); toast("Deleted"); }); }
+    }
   });
 }
 
@@ -645,7 +746,7 @@ function phDriveCard() {
 function phTile(it) {
   const vid = it.kind === "video";
   return `<button class="ph-tile${vid ? " vid" : ""}" data-mid="${esc(it.id)}" aria-label="${esc((vid ? "Video" : "Photo") + " by " + it.uploader)}">
-    <img loading="lazy" src="${phUrl(it, "thumb")}" alt="" onerror="this.classList.add('broken')">${vid ? `<span class="ph-play">${PH_ICON.play}</span>` : ""}</button>`;
+    <img loading="lazy" src="${phUrl(it, "thumb")}" alt="">${vid ? `<span class="ph-play">${PH_ICON.play}</span>` : ""}</button>`;
 }
 function renderPhotos() {
   if (!$("tab-photos")) return;
@@ -659,6 +760,7 @@ function renderPhotos() {
     ? groups.map((g) => `<div class="ph-group"><div class="ph-ghead">${PH.by === "person" ? avatar(g.label, "xs") : ""}<b>${esc(g.label.replace(" - ", " – "))}</b><span>${g.items.length}</span><button class="link ph-dlall" data-dlgroup="${esc(g.key)}">Download all</button></div><div class="ph-grid">${g.items.map(phTile).join("")}</div></div>`).join("")
     : PH.data?.drive && (PH.data.drive.trip || PH.data.drive.me) ? `<div class="empty-state slim"><b>No photos yet</b>Be the first to add some from the trip.</div>` : "";
   renderQueue();
+  $("phGallery").querySelectorAll(".ph-tile img").forEach((img) => img.addEventListener("error", () => img.classList.add("broken"), { once: true }));
   const pick = $("phPick"); if (pick) pick.onclick = () => $("phFiles").click();
   const ch = $("phChange"); if (ch) ch.onclick = phChangeDialog;
   const rt = $("phRetry"); if (rt) rt.onclick = () => loadPhotos(true);
@@ -1033,6 +1135,30 @@ async function focusPlaceOnMap(id) {
     } catch {}
   }
 }
+// ---- sorting places: nearest, most liked, newest, A–Z ----
+const SORT_LABEL = { near: "Nearest", votes: "Most liked", new: "Newest", az: "A–Z" };
+function placeKm(p) {
+  const base = S.data.trip.base;
+  const d = S._dist?.by?.get(p.id);
+  return d?.km ?? (base ? haversineKm(base, p) : null);
+}
+function sortPlaceRows(rows, how) {
+  const rank = { in: 0, undecided: 1, out: 2 };
+  const net = (r) => r.t.yes - r.t.no;
+  const cmp = {
+    near: (a, b) => (placeKm(a.p) ?? 1e9) - (placeKm(b.p) ?? 1e9),
+    votes: (a, b) => net(b) - net(a) || b.t.yes - a.t.yes || rank[a.t.status] - rank[b.t.status],
+    new: (a, b) => String(b.p.created_at || "").localeCompare(String(a.p.created_at || "")),
+    az: (a, b) => a.p.name.localeCompare(b.p.name),
+  }[how] || (() => 0);
+  return rows.sort((a, b) => cmp(a, b) || a.p.name.localeCompare(b.p.name));
+}
+const sortNow = (where) => {
+  const v = ls.get(`gtp-sort-${where}`, null);
+  if (v === "near" && !S.data.trip.base) return "votes";
+  return SORT_LABEL[v] ? v : where === "map" && S.data.trip.base ? "near" : "votes";
+};
+
 function renderMapPanel() {
   const panel = $("mapPanel"), bar = $("mapBar");
   if (!panel) return;
@@ -1048,11 +1174,13 @@ function renderMapPanel() {
     loadDistances();
     const dist = S._dist?.by;
     const list = places.filter((p) => p.category !== "stay").map((p) => ({ p, t: tally(p.id, votes), d: dist?.get(p.id) }));
-    if (base) list.sort((a, b) => (a.d?.km ?? 1e9) - (b.d?.km ?? 1e9));
+    const how = sortNow("map");
+    sortPlaceRows(list, how);
     const anyEst = list.some((x) => x.d?.estimated);
     panel.className = `map-panel ${collapsed}`;
     panel.innerHTML = `<button class="mp-grip" id="mpToggle" aria-label="${S.mapCollapsed ? "Show list" : "Hide list"}"><span></span></button>
-      <div class="mp-head"><div><b>${base ? "Distance from your stay" : "Places on the map"}</b><small>${base ? `From ${esc(base.name)} · ${MODE_WORD[mode]}${anyEst ? " · rough" : ""}` : "Set your stay in Plan to see how far each place is."}</small></div></div>
+      <div class="mp-head"><div><b>${base ? "Distance from your stay" : "Places on the map"}</b><small>${base ? `From ${esc(base.name)} · ${MODE_WORD[mode]}${anyEst ? " · rough" : ""}` : "Set your stay in Plan to see how far each place is."}</small>
+        <div class="seg mp-sort" role="group" aria-label="Sort places">${Object.entries(SORT_LABEL).filter(([k]) => k !== "near" || base).map(([k, v]) => `<button data-msort="${k}" class="${k === how ? "on" : ""}" aria-pressed="${k === how}">${v}</button>`).join("")}</div></div></div>
       <ul class="mp-list">${list.map(({ p, t, d }) => `<li class="${S.mapFocus === p.id ? "on" : ""}" data-mp="${esc(p.id)}">
           <button class="mp-row" data-focus="${esc(p.id)}"><span class="mp-dot ${t.status}"></span><span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes</small></span>
           ${d ? `<span class="mp-dist"><b>${mapKm(d.km)}</b><small>${fmtDur(d.minutes)}</small></span>` : ""}</button>
@@ -1082,6 +1210,7 @@ function renderMapPanel() {
       <div class="mp-foot">${allPts.length ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(start || null, allPts))}" target="_blank" rel="noopener">Open in Google Maps</a>` : ""}<button class="btn ghost sm" data-day-open-map="${view}">Open day</button></div>`;
   }
   panel.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => focusPlaceOnMap(b.dataset.focus)));
+  panel.querySelectorAll("[data-msort]").forEach((b) => (b.onclick = () => { ls.set("gtp-sort-map", b.dataset.msort); renderMapPanel(); panel.querySelector(".mp-list")?.scrollTo({ top: 0 }); }));
   panel.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openPlace(b.dataset.open)));
   panel.querySelector("[data-day-open-map]")?.addEventListener("click", (e) => openDay(+e.currentTarget.dataset.dayOpenMap));
   $("mpToggle").onclick = () => { S.mapCollapsed = !S.mapCollapsed; renderMapPanel(); };
@@ -1226,8 +1355,8 @@ function renderHome() {
   }).join("") : `<div class="empty-state" style="width:100%"><b>${places.length ? "Nothing here yet" : "No places yet"}</b>${places.length ? "Try another type above." : "Search a place above, or tap Ideas for well-known spots."}</div>`;
 
   const shown = rows.filter((r) => S.filter === "all" || r.t.status === S.filter);
-  const rank = { in: 0, undecided: 1, out: 2 };
-  shown.sort((a, b) => rank[a.t.status] - rank[b.t.status] || (b.t.yes - b.t.no) - (a.t.yes - a.t.no) || a.p.name.localeCompare(b.p.name));
+  sortPlaceRows(shown, sortNow("home"));
+  $("sortBtn").innerHTML = `${SORT_LABEL[sortNow("home")]} <span>▾</span>`;
   $("filterDot").hidden = S.filter === "all";
   $("filterNote").hidden = S.filter === "all";
   $("filterNote").textContent = `Showing places that are ${S.filter === "undecided" ? "undecided" : S.filter}.`;
@@ -2796,7 +2925,7 @@ function crewHtml() {
   return `<span class="crew-faces">${ms.slice(0, 4).map((m) => avatar(m.name, "xs")).join("")}</span><span>${ms.length} ${ms.length === 1 ? "person" : "people"}</span><span class="crew-go">Invite</span>`;
 }
 function wireTrip() {
-  wirePacking(); wireReminders(); wirePolls();
+  wirePacking(); wireReminders(); wirePolls(); wireDocs();
   $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };
   $("liveBtn").onclick = liveDialog;
   $("liveCount").onclick = liveFocusFriends;
@@ -2817,6 +2946,11 @@ function wireTrip() {
   $("filterBtn").onclick = openFilter;
   $("viewAll").onclick = () => { S.filter = "all"; renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); };
   $("ideasBtn").onclick = openIdeasPage;
+  $("sortBtn").onclick = async () => {
+    const opts = Object.entries(SORT_LABEL).filter(([k]) => k !== "near" || S.data.trip.base).map(([k, v]) => [k, (k === sortNow("home") ? "✓ " : "") + v + (k === "near" ? " to your stay" : k === "votes" ? " first" : "")]);
+    const pick = await menuBox("Sort places", opts);
+    if (pick) { ls.set("gtp-sort-home", pick); renderHome(); }
+  };
   $("cats").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (b) { S.cat = b.dataset.cat; renderHome(); } });
   $("tab-home").addEventListener("click", (e) => {
     const h = e.target.closest("[data-heart]");

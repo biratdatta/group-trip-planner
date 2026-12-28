@@ -2,6 +2,7 @@
 import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
 import { authUrl, exchangeCode, accessToken, seal, ensureFolder, startUpload, fileInfo, trashFile, fetchMedia, fetchThumb } from "./drive.js";
 import { dayFor, placeFor, folderFor } from "../public/js/media.js";
+import { DOCS_SCHEMA, readDocs, handleDocs, docsDeleteTrip } from "./docs.js";
 import { PREVIEW_SCHEMA, servePage, serveOg, saveOg } from "./preview.js";
 import { MORE_SCHEMA, MORE_UPGRADES, recordHit, publicTrip, setPublic, copyTrip, isAdmin, adminStats } from "./more.js";
 import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
@@ -137,7 +138,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
-SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA);
+SCHEMA.push(...EXTRA_SCHEMA, ...MORE_SCHEMA, ...PREVIEW_SCHEMA, ...DOCS_SCHEMA);
 // Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
 SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
      id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
@@ -355,8 +356,11 @@ async function readTrip(db, id, user = null, authOn = false) {
   const myRole = isOwner ? "owner" : (ROLES.includes(mine?.role) ? mine.role : "member");
   const canRun = myRole === "owner" || myRole === "co";
   const extras = await readExtras(db, id);
+  const docs = await readDocs(db, id, user?.id || null, canRun);
+  const tripDrive = !!(await db.prepare("SELECT 1 FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(id).first().catch(() => null));
   return {
     ...extras,
+    docs,
     trip: {
       id: trip.id,
       name: trip.name,
@@ -379,6 +383,7 @@ async function readTrip(db, id, user = null, authOn = false) {
       myRole,
       organizer: trip.owner_id ? (organizer?.name || null) : null,
       shareToken: canRun ? (trip.share_token || null) : undefined,
+      tripDrive,
       ogHash: (await db.prepare("SELECT hash FROM og_images WHERE trip_id = ?").bind(id).first().catch(() => null))?.hash || null,
     },
     places: places.results,
@@ -733,6 +738,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
       ...extrasDeleteTrip(db, tripId),
+      ...docsDeleteTrip(db, tripId),
       db.prepare("DELETE FROM og_images WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media_folders WHERE trip_id = ?").bind(tripId),
@@ -870,6 +876,10 @@ async function handleApi(request, env) {
     if (!me) return bad("Join the trip first");
     return json(await copyTrip(db, tripId, user, memberName, randomId(12), text(body.name, 80) || null), 201);
   }
+
+  // Trip documents (tickets, bookings, IDs) in the trip's Drive
+  const docRes = await handleDocs({ env, db, parts, method, body, tripId, me, user: authOn ? user : null, isOrganizer, json, bad, bump, url, request, origin: url.origin });
+  if (docRes) return docRes;
 
   // Packing list, polls, place comments, reminders, live location
   const extra = await handleTripExtras({ env, db, parts, method, body, tripId, me, isOrganizer, json, bad, bump });
