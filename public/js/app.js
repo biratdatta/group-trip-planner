@@ -1032,8 +1032,10 @@ function drawBigMap(fit) {
   const view = mapViewNow();
   const pts = [];
   if (view === "all") {
+    const pf = pfGet();
     for (const p of places) {
       const t = tally(p.id, votes);
+      if (p.category !== "stay" && p.id !== S.mapFocus && !pfMatch(p, t, pf)) continue;
       L.marker([p.lat, p.lon], { icon: pinIcon(`${t.status}${S.mapFocus === p.id ? " focus" : ""}`, t.yes ? String(t.yes) : ""), title: p.name, zIndexOffset: S.mapFocus === p.id ? 800 : 0 })
         .on("click", () => focusPlaceOnMap(p.id)).addTo(bigLayer);
       pts.push([p.lat, p.lon]);
@@ -1159,6 +1161,69 @@ const sortNow = (where) => {
   return SORT_LABEL[v] ? v : where === "map" && S.data.trip.base ? "near" : "votes";
 };
 
+// ---- filtering places: distance from the stay, votes, type (same filter on the map and Home) ----
+const PF_DEFAULT = { km: 0, status: "any", minYes: 0, types: [] };
+const PF_KM = [0, 2, 5, 10, 20], PF_YES = [0, 1, 3, 5];
+function pfGet() {
+  const f = { ...PF_DEFAULT, ...(ls.get(`gtp-filter-${S.tripId}`, null) || {}) };
+  if (!S.data?.trip.base) f.km = 0;
+  return f;
+}
+function pfSet(f) { ls.set(`gtp-filter-${S.tripId}`, f); }
+const pfCount = (f) => (f.km ? 1 : 0) + (f.status !== "any" ? 1 : 0) + (f.minYes ? 1 : 0) + (f.types.length ? 1 : 0);
+function pfMatch(p, t, f = pfGet()) {
+  if (f.km) { const k = placeKm(p); if (k == null || k > f.km) return false; }
+  if (f.status !== "any" && t.status !== f.status) return false;
+  if (f.minYes && t.yes < f.minYes) return false;
+  if (f.types.length && !f.types.includes(p.category || "other")) return false;
+  return true;
+}
+function pfSummary(f) {
+  const bits = [];
+  if (f.km) bits.push(`within ${f.km} km`);
+  if (f.status !== "any") bits.push(f.status === "in" ? "in" : f.status === "out" ? "out" : "undecided");
+  if (f.minYes) bits.push(`${f.minYes}+ yes`);
+  if (f.types.length) bits.push(f.types.map((k) => (CATEGORIES[k] || "Other").toLowerCase()).join(", "));
+  return bits.join(" · ");
+}
+const FILTER_ICON = '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>';
+function openFilterSheet(after) {
+  let f = pfGet();
+  const base = S.data.trip.base;
+  const all = S.data.places.filter((p) => p.category !== "stay");
+  const typeCounts = {}; for (const p of all) typeCounts[p.category || "other"] = (typeCounts[p.category || "other"] || 0) + 1;
+  const chip = (attr, label, on) => `<button type="button" class="fchip${on ? " on" : ""}" ${attr} aria-pressed="${on}">${label}</button>`;
+  const draw = () => {
+    const n = all.filter((p) => pfMatch(p, tally(p.id, S.data.votes), f)).length;
+    $("dialogBody").innerHTML = `<div class="fsheet">
+      <div class="fs-head"><h2 class="h2">Filter places</h2>${pfCount(f) ? `<button class="link" id="fsClear">Clear all</button>` : ""}</div>
+      ${base ? `<p class="fs-lbl">Distance from your stay</p><div class="fchips">${PF_KM.map((k) => chip(`data-km="${k}"`, k ? `Within ${k} km` : "Any distance", f.km === k)).join("")}</div>`
+        : `<p class="fs-lbl">Distance from your stay</p><p class="hint fs-note">Set where you're staying in Plan to filter by distance.</p>`}
+      <p class="fs-lbl">The group's decision</p><div class="fchips">${[["any", "Any"], ["in", "In"], ["undecided", "Undecided"], ["out", "Out"]].map(([k, l]) => chip(`data-st="${k}"`, k === "any" ? l : `<i class="fdot ${k}"></i>${l}`, f.status === k)).join("")}</div>
+      <p class="fs-lbl">Yes votes</p><div class="fchips">${PF_YES.map((k) => chip(`data-yes="${k}"`, k ? `${k}+ yes` : "Any", f.minYes === k)).join("")}</div>
+      <p class="fs-lbl">Type <small>pick any</small></p><div class="fchips">${Object.entries(typeCounts).sort((a, b) => b[1] - a[1]).map(([k, c]) => chip(`data-ty="${esc(k)}"`, `${esc(CATEGORIES[k] || "Other")} <span>${c}</span>`, f.types.includes(k))).join("")}</div>
+      <div class="fs-foot"><button class="btn orange big" id="fsShow">${n ? `Show ${n} place${n === 1 ? "" : "s"}` : "No places match"}</button></div>
+    </div>`;
+    const body = $("dialogBody");
+    body.querySelectorAll("[data-km]").forEach((b) => (b.onclick = () => { f.km = +b.dataset.km; draw(); }));
+    body.querySelectorAll("[data-st]").forEach((b) => (b.onclick = () => { f.status = b.dataset.st; draw(); }));
+    body.querySelectorAll("[data-yes]").forEach((b) => (b.onclick = () => { f.minYes = +b.dataset.yes; draw(); }));
+    body.querySelectorAll("[data-ty]").forEach((b) => (b.onclick = () => { const k = b.dataset.ty; f.types = f.types.includes(k) ? f.types.filter((x) => x !== k) : [...f.types, k]; draw(); }));
+    $("fsClear")?.addEventListener("click", () => { f = { ...PF_DEFAULT }; draw(); });
+    $("fsShow").onclick = () => { pfSet(f); $("dialog").hidden = true; applyPlaceFilter(); after?.(); };
+  };
+  dialog("", () => {}); draw();
+}
+function applyPlaceFilter() { renderHome(); if (S.tab === "map" || bigMap) { renderMapPanel(); drawBigMap(true); } }
+// Sort as a dropdown too (keeps the row short on phones)
+async function openSortMenu(where) {
+  const cur = sortNow(where);
+  const opts = Object.entries(SORT_LABEL).filter(([k]) => k !== "near" || S.data.trip.base).map(([k, v]) => [k, (k === cur ? "✓ " : "") + v + (k === "near" ? " to your stay" : k === "votes" ? " first" : "")]);
+  const pick = await menuBox("Sort places", opts);
+  if (pick) { ls.set(`gtp-sort-${where}`, pick); where === "map" ? renderMapPanel() : renderHome(); }
+}
+const pfButtons = (where) => { const f = pfGet(), n = pfCount(f); return `<div class="pf-row"><button class="sort-btn" data-sortmenu="${where}">${SORT_LABEL[sortNow(where)]} <span>▾</span></button><button class="sort-btn pf-btn${n ? " on" : ""}" data-filtermenu="${where}">${FILTER_ICON}Filter${n ? ` · ${n}` : ""} <span>▾</span></button>${n ? `<button class="link pf-clear" data-pfclear>Clear</button>` : ""}</div>`; };
+
 function renderMapPanel() {
   const panel = $("mapPanel"), bar = $("mapBar");
   if (!panel) return;
@@ -1173,14 +1238,16 @@ function renderMapPanel() {
     const base = trip.base;
     loadDistances();
     const dist = S._dist?.by;
-    const list = places.filter((p) => p.category !== "stay").map((p) => ({ p, t: tally(p.id, votes), d: dist?.get(p.id) }));
+    const pf = pfGet();
+    const allRows = places.filter((p) => p.category !== "stay").map((p) => ({ p, t: tally(p.id, votes), d: dist?.get(p.id) }));
+    const list = allRows.filter((x) => pfMatch(x.p, x.t, pf));
     const how = sortNow("map");
     sortPlaceRows(list, how);
     const anyEst = list.some((x) => x.d?.estimated);
     panel.className = `map-panel ${collapsed}`;
     panel.innerHTML = `<button class="mp-grip" id="mpToggle" aria-label="${S.mapCollapsed ? "Show list" : "Hide list"}"><span></span></button>
       <div class="mp-head"><div><b>${base ? "Distance from your stay" : "Places on the map"}</b><small>${base ? `From ${esc(base.name)} · ${MODE_WORD[mode]}${anyEst ? " · rough" : ""}` : "Set your stay in Plan to see how far each place is."}</small>
-        <div class="seg mp-sort" role="group" aria-label="Sort places">${Object.entries(SORT_LABEL).filter(([k]) => k !== "near" || base).map(([k, v]) => `<button data-msort="${k}" class="${k === how ? "on" : ""}" aria-pressed="${k === how}">${v}</button>`).join("")}</div></div></div>
+        ${pfButtons("map")}${pfCount(pf) ? `<small class="pf-note">${list.length} of ${allRows.length} places · ${esc(pfSummary(pf))}</small>` : ""}</div></div>
       <ul class="mp-list">${list.map(({ p, t, d }) => `<li class="${S.mapFocus === p.id ? "on" : ""}" data-mp="${esc(p.id)}">
           <button class="mp-row" data-focus="${esc(p.id)}"><span class="mp-dot ${t.status}"></span><span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes</small></span>
           ${d ? `<span class="mp-dist"><b>${mapKm(d.km)}</b><small>${fmtDur(d.minutes)}</small></span>` : ""}</button>
@@ -1210,7 +1277,9 @@ function renderMapPanel() {
       <div class="mp-foot">${allPts.length ? `<a class="btn ghost sm" href="${esc(googleDirectionsLink(start || null, allPts))}" target="_blank" rel="noopener">Open in Google Maps</a>` : ""}<button class="btn ghost sm" data-day-open-map="${view}">Open day</button></div>`;
   }
   panel.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => focusPlaceOnMap(b.dataset.focus)));
-  panel.querySelectorAll("[data-msort]").forEach((b) => (b.onclick = () => { ls.set("gtp-sort-map", b.dataset.msort); renderMapPanel(); panel.querySelector(".mp-list")?.scrollTo({ top: 0 }); }));
+  panel.querySelector("[data-sortmenu]")?.addEventListener("click", () => openSortMenu("map"));
+  panel.querySelector("[data-filtermenu]")?.addEventListener("click", () => openFilterSheet());
+  panel.querySelector("[data-pfclear]")?.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
   panel.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openPlace(b.dataset.open)));
   panel.querySelector("[data-day-open-map]")?.addEventListener("click", (e) => openDay(+e.currentTarget.dataset.dayOpenMap));
   $("mpToggle").onclick = () => { S.mapCollapsed = !S.mapCollapsed; renderMapPanel(); };
@@ -1354,12 +1423,17 @@ function renderHome() {
     </article>`;
   }).join("") : `<div class="empty-state" style="width:100%"><b>${places.length ? "Nothing here yet" : "No places yet"}</b>${places.length ? "Try another type above." : "Search a place above, or tap Ideas for well-known spots."}</div>`;
 
-  const shown = rows.filter((r) => S.filter === "all" || r.t.status === S.filter);
+  const pf = pfGet();
+  const shown = rows.filter((r) => pfMatch(r.p, r.t, pf));
   sortPlaceRows(shown, sortNow("home"));
   $("sortBtn").innerHTML = `${SORT_LABEL[sortNow("home")]} <span>▾</span>`;
-  $("filterDot").hidden = S.filter === "all";
-  $("filterNote").hidden = S.filter === "all";
-  $("filterNote").textContent = `Showing places that are ${S.filter === "undecided" ? "undecided" : S.filter}.`;
+  const nf = pfCount(pf);
+  $("filterDot").hidden = !nf;
+  $("homeFilter").innerHTML = `${FILTER_ICON}Filter${nf ? ` · ${nf}` : ""} <span>▾</span>`;
+  $("homeFilter").classList.toggle("on", !!nf);
+  $("filterNote").hidden = !nf;
+  $("filterNote").innerHTML = nf ? `Showing ${shown.length} of ${rows.length} · ${esc(pfSummary(pf))} <button class="link" id="pfClearHome">Clear</button>` : "";
+  $("pfClearHome")?.addEventListener("click", () => { pfSet({ ...PF_DEFAULT }); applyPlaceFilter(); });
   $("allGrid").innerHTML = shown.length ? shown.map(({ p, t }, i) => `
     <article class="gcard ${t.status}" data-id="${esc(p.id)}" style="--i:${Math.min(i, 12)}">
       <span class="pill ${t.status}">${statusWord(t.status)}</span>
@@ -1383,11 +1457,7 @@ async function castVote(placeId, value) {
   catch { toast("Your vote didn't save. Check your connection."); await reload(); }
 }
 
-function openFilter() {
-  const opts = [["all", "All places"], ["in", "In: more yes than no"], ["undecided", "Undecided"], ["out", "Out: more no than yes"]];
-  dialog(`<h2 class="h1" style="margin-bottom:14px">Show places</h2>${opts.map(([k, l]) => `<button class="opt ${S.filter === k ? "on" : ""}" data-f="${k}"><i class="${k}"></i>${esc(l)}</button>`).join("")}`,
-    (close) => document.querySelectorAll("#dialogBody [data-f]").forEach((b) => (b.onclick = () => { S.filter = b.dataset.f; close(); renderHome(); })));
-}
+function openFilter() { return openFilterSheet(); }
 
 // ---- search boxes ---------------------------------------------------------------------------------
 function wireSearch(input, list, { onPick, bias, layer, demoFallback = true }) {
@@ -2986,13 +3056,10 @@ function wireTrip() {
   $("shareBtn").onclick = share;
   $("copyLink").onclick = () => copy(shareUrl());
   $("filterBtn").onclick = openFilter;
-  $("viewAll").onclick = () => { S.filter = "all"; renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); };
+  $("viewAll").onclick = () => { pfSet({ ...PF_DEFAULT }); renderHome(); $("allHead").scrollIntoView({ behavior: "smooth" }); };
+  $("homeFilter").onclick = () => openFilterSheet();
   $("ideasBtn").onclick = openIdeasPage;
-  $("sortBtn").onclick = async () => {
-    const opts = Object.entries(SORT_LABEL).filter(([k]) => k !== "near" || S.data.trip.base).map(([k, v]) => [k, (k === sortNow("home") ? "✓ " : "") + v + (k === "near" ? " to your stay" : k === "votes" ? " first" : "")]);
-    const pick = await menuBox("Sort places", opts);
-    if (pick) { ls.set("gtp-sort-home", pick); renderHome(); }
-  };
+  $("sortBtn").onclick = () => openSortMenu("home");
   $("cats").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (b) { S.cat = b.dataset.cat; renderHome(); } });
   $("tab-home").addEventListener("click", (e) => {
     const h = e.target.closest("[data-heart]");
