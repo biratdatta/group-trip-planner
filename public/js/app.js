@@ -157,7 +157,10 @@ S.planPart = "days";
 function setPlanPart(part) {
   S.planPart = part;
   $("planSwitch").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.part === part); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(b.dataset.part === part)); });
-  $("planSwitch").querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  { // bring the chosen tab into view by sliding the strip sideways (never scrolls the page)
+    const ps = $("planSwitch"), on = ps.querySelector("button.on");
+    if (on) { const l = on.offsetLeft - 12, r = on.offsetLeft + on.offsetWidth + 12 - ps.clientWidth; if (ps.scrollLeft > l) ps.scrollLeft = l; else if (ps.scrollLeft < r) ps.scrollLeft = r; }
+  }
   $("planDays").hidden = part !== "days";
   $("planPacking").hidden = part !== "packing";
   $("planReminders").hidden = part !== "reminders";
@@ -1583,13 +1586,25 @@ function askName(members) {
 }
 
 // ---- maps -----------------------------------------------------------------------------------
-function baseTiles(m, el) {
+function baseTiles(m, el, pos = "bottomright") {
   let errs = 0;
-  // OpenStreetMap's licence needs its credit on the map; the Leaflet link isn't needed.
-  m.attributionControl?.setPrefix(false);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  }).on("tileerror", () => { if (++errs > 3) el.classList.add("no-tiles"); }).addTo(m);
+  if (m.attributionControl) m.removeControl(m.attributionControl);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 })
+    .on("tileerror", () => { if (++errs > 3) el.classList.add("no-tiles"); }).addTo(m);
+  mapInfo(m, pos);
+}
+// OpenStreetMap's terms need their credit on the map: a small (i) that shows it when tapped.
+// The full list of credits is on the privacy page.
+function mapInfo(m, position) {
+  const C = L.Control.extend({ options: { position }, onAdd() {
+    const d = L.DomUtil.create("div", "map-info");
+    d.innerHTML = `<button type="button" class="map-info-btn" aria-label="Map credits" aria-expanded="false">${ti("info")}</button><span class="map-info-txt" hidden>&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span>`;
+    L.DomEvent.disableClickPropagation(d);
+    const b = d.querySelector("button"), t = d.querySelector("span");
+    b.onclick = () => { t.hidden = !t.hidden; b.setAttribute("aria-expanded", String(!t.hidden)); d.classList.toggle("open", !t.hidden); };
+    return d;
+  } });
+  new C().addTo(m);
 }
 const pinIcon = (cls, label = "", color) =>
   L.divIcon({ className: "", html: `<div class="pin ${cls}"${color ? ` style="background:${color}"` : ""}><span>${esc(label)}</span></div>`, iconSize: [32, 32], iconAnchor: [16, 32] });
@@ -1882,9 +1897,8 @@ function makeMiniMap(el, { interactive = false } = {}) {
   if (interactive) {
     // Top right: the back button is top left and the page sheet covers the bottom edge.
     L.control.zoom({ position: "topright" }).addTo(miniMap);
-    L.control.attribution({ position: "topright" }).addTo(miniMap);
   }
-  baseTiles(miniMap, el);
+  baseTiles(miniMap, el, interactive ? "topright" : "bottomright");
   return miniMap;
 }
 
@@ -2268,7 +2282,7 @@ function renderPlacePage(id, refresh) {
     ${ratingHtml(p)}
     ${commentsHtml(p.id)}
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
-    ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
+    ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener" title="See who took this photo"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div>` : ""}
     ${isOrg() && S.data.trip.days > 1 && p.category !== "stay" ? `<label class="pin-row">Must do on <select id="pPin"><option value="">Any day</option>${Array.from({ length: S.data.trip.days }, (_, j) => `<option value="${j}" ${prefsNow().pins[p.id] === j ? "selected" : ""}>Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`).join("")}</select></label>` : ""}
     <div id="pIdeasBox"></div>
     ${isOrg() || (p.added_by && p.added_by === S.me) ? `<button class="remove" id="pDel">Remove from the list</button>` : ""}`;
@@ -2335,7 +2349,7 @@ function renderPlacePage(id, refresh) {
 
 async function showIdeas(box, loader, heading, opts = {}) {
   box.innerHTML = `<div class="sec-head"><h2 class="h1">${esc(heading)}</h2></div><p class="hint">${esc(opts.loading || "Looking up well-known spots…")}</p>`;
-  let items, note = opts.note || "From OpenStreetMap. Better-known places come first.";
+  let items, note = opts.note || "Better-known places come first.";
   try { items = await loader(); } catch {
     if (S.store.demo) {
       const have = new Set(S.data.places.map((p) => p.name));
@@ -3763,7 +3777,7 @@ function wireTrip() {
   $("pollQuick").onclick = () => { const open = (S.data.polls || []).some((p) => !p.closed); if (open) $("pollsBox").scrollIntoView({ behavior: "smooth", block: "start" }); else pollDialog(); };
   $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };
   // Fade the edge that has more tabs past it
-  const ps = $("planSwitch"), fade = () => { const more = ps.scrollWidth - ps.clientWidth; ps.classList.toggle("fade-r", more > 2 && ps.scrollLeft < more - 2); ps.classList.toggle("fade-l", more > 2 && ps.scrollLeft > 2); };
+  const ps = $("planSwitch"), wrap = $("planSwitchWrap"), fade = () => { const more = ps.scrollWidth - ps.clientWidth; wrap.classList.toggle("fade-r", more > 2 && ps.scrollLeft < more - 2); wrap.classList.toggle("fade-l", more > 2 && ps.scrollLeft > 2); };
   ps.addEventListener("scroll", fade, { passive: true }); addEventListener("resize", fade); new MutationObserver(fade).observe(ps, { childList: true });
   $("liveBtn").onclick = liveDialog;
   $("liveCount").onclick = liveFocusFriends;

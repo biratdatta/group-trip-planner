@@ -1433,7 +1433,7 @@ body.landing-on .app{max-width:none!important;height:100dvh!important;border-rad
 @media (hover:hover){.menu-item:not(.ghost):hover{background:var(--c-ebebe8)}}
 
 /* Plan tab switcher */
-.plan-switch{margin:16px 0 4px}
+.plan-switch-wrap{position:relative;margin:16px 0 4px}
 .plan-switch button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .pill-n{font-style:normal;font-size:11.5px;font-weight:700;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#0000000f;color:var(--ink);display:inline-grid;place-items:center}
 .pill-n.warn{background:var(--orange-fill);color:#fff}
@@ -1924,7 +1924,7 @@ html[data-theme="dark"] .wxc-main.wet{background:linear-gradient(135deg,#1a2434,
 @media (max-width:520px){.adm-test-go .btn{flex:1 1 100%}.adm-test-list li{flex-wrap:wrap}.adm-test-list li>div{flex:1 1 100%}.adm-test-list .btn{flex:1}}
 
 /* ---- Plan tabs: never squash; scroll sideways when they don't fit ---- */
-.seg.wide.plan-switch{overflow-x:auto;scrollbar-width:none;gap:2px;scroll-padding:0 12px}
+.seg.wide.plan-switch{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;gap:2px;align-items:center;margin:0;-webkit-overflow-scrolling:touch}
 .plan-switch::-webkit-scrollbar{display:none}
 .seg.wide.plan-switch button{flex:1 0 auto;white-space:nowrap;padding:8px 14px;gap:6px}
 @media (max-width:420px){.seg.wide.plan-switch button{padding:8px 11px;font-size:13px}}
@@ -1956,9 +1956,6 @@ button.sm-row:hover{background:var(--c-ebebea,#ebebea)}
 @media (max-width:420px){.sm-days{padding-left:0}}
 html[data-theme="dark"] button.sm-row:hover{background:#2b3035}
 html[data-theme="dark"] .sm-switch{background:#4a4f55}
-.plan-switch.fade-r{-webkit-mask-image:linear-gradient(90deg,#000 82%,transparent);mask-image:linear-gradient(90deg,#000 82%,transparent)}
-.plan-switch.fade-l{-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%);mask-image:linear-gradient(90deg,transparent,#000 18%)}
-.plan-switch.fade-l.fade-r{-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
 
 /* ---- Ratings ---- */
 .rate-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--soft);border-radius:18px;padding:12px 14px;margin:12px 0}
@@ -2113,3 +2110,28 @@ html[data-theme="dark"] .adm-err-kind.server{background:#4a2321;color:#f3a59f}
 .wx-snow{color:#6fb3e6}
 .wx-storm{color:#6b5bd6}
 html[data-theme="dark"] .wx-cloud{color:#a9b6c4}
+
+/* ---- Map credit: a small (i) that shows OpenStreetMap's credit when tapped ---- */
+.leaflet-control.map-info{display:flex;align-items:center;gap:4px;margin:8px!important;clear:none}
+.leaflet-right .map-info{flex-direction:row-reverse}
+.map-info-btn{width:26px;height:26px;border:0;border-radius:50%;background:#ffffffd9;display:grid;place-items:center;cursor:pointer;box-shadow:0 1px 3px #0002;padding:0}
+.map-info-btn svg{width:16px;height:16px;stroke:var(--c-5d6369,#5d6369)}
+.map-info-btn:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.map-info-txt{background:#ffffffe6;border-radius:999px;padding:3px 9px;font-size:11.5px;color:#41474d;white-space:nowrap;box-shadow:0 1px 3px #0002}
+.map-info-txt a{color:inherit;text-decoration:underline}
+html[data-theme="dark"] .map-info-btn,html[data-theme="dark"] .map-info-txt{background:#1b1e22e6;color:#c9cdd1}
+html[data-theme="dark"] .map-info-btn svg{stroke:#c9cdd1}
+
+/* Plan tabs: soft edges when more tabs are off to the side (an overlay, so nothing inside the strip is masked) */
+.plan-switch-wrap::before,.plan-switch-wrap::after{content:"";position:absolute;top:0;bottom:0;width:34px;pointer-events:none;opacity:0;transition:opacity .2s;z-index:1}
+.plan-switch-wrap::before{left:0;border-radius:999px 0 0 999px;background:linear-gradient(90deg,var(--soft),transparent)}
+.plan-switch-wrap::after{right:0;border-radius:0 999px 999px 0;background:linear-gradient(270deg,var(--soft),transparent)}
+.plan-switch-wrap.fade-l::before,.plan-switch-wrap.fade-r::after{opacity:1}
+.wa-btn svg,.wa-mini svg{width:20px;height:20px}
+/* Every icon has a size even where a screen forgets to set one */
+svg:where(.ti){width:20px;height:20px}
+/* Rows that scroll sideways never get squeezed flat by the column or grid around them
+   (a browser may shrink a scrolling box to zero height when the page is taller than the window) */
+.plan-switch-wrap{min-height:42px;flex-shrink:0}
+.seg.wide.plan-switch{min-height:40px;flex-shrink:0}
+.chips,.carousel,.photos,.ticket-shelf,.wxc-days,.wx-hours,.mp-sort,.cols{min-height:min-content;flex-shrink:0}

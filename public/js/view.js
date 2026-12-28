@@ -47,8 +47,18 @@ async function main() {
     <section class="vw-foot"><h2 class="h2">Planning a trip with friends?</h2><p class="hint">Roamies lets everyone add places, vote, and get a plan for each day. Free.</p><a class="btn orange" href="/#copy=${esc(token)}">Use this plan</a><a class="btn ghost" href="/">Start from scratch</a><a class="link" href="/gallery">See more shared plans</a></section>`;
   if (window.L) {
     const m = L.map("vwMap", { zoomControl: true, scrollWheelZoom: false });
-    m.attributionControl.setPrefix(false);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
+    m.removeControl(m.attributionControl);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(m);
+    // OpenStreetMap's credit, shown when the (i) is tapped (all credits are on the privacy page)
+    const Info = L.Control.extend({ options: { position: "bottomright" }, onAdd() {
+      const d = L.DomUtil.create("div", "map-info");
+      d.innerHTML = `<button type="button" class="map-info-btn" aria-label="Map credits" aria-expanded="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg></button><span class="map-info-txt" hidden>&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span>`;
+      L.DomEvent.disableClickPropagation(d);
+      const b = d.querySelector("button"), t = d.querySelector("span");
+      b.onclick = () => { t.hidden = !t.hidden; b.setAttribute("aria-expanded", String(!t.hidden)); d.classList.toggle("open", !t.hidden); };
+      return d;
+    } });
+    new Info().addTo(m);
     const pts = [];
     const pin = (label, color) => L.divIcon({ className: "", html: `<div class="pin in" style="background:${color}"><span>${label}</span></div>`, iconSize: [32, 32], iconAnchor: [16, 32] });
     days.forEach((d, i) => { const c = COLORS[i % COLORS.length]; d.forEach((p, k) => { L.marker([p.lat, p.lon], { icon: pin(String(k + 1), c), title: p.name }).addTo(m); pts.push([p.lat, p.lon]); }); if (d.length > 1) L.polyline(d.map((p) => [p.lat, p.lon]), { color: c, weight: 3, opacity: .7, dashArray: "6 6" }).addTo(m); });
