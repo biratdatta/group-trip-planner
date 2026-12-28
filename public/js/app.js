@@ -915,6 +915,39 @@ function applyTheme(t) {
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#121417" : "#ffffff";
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { let t = "auto"; try { t = localStorage.getItem("gtp-theme") || "auto"; } catch {} if (t === "auto") applyTheme("auto"); });
+// ---- Install as an app (PWA) ----
+let installEvt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; renderInstallCard(); });
+addEventListener("appinstalled", () => { installEvt = null; renderInstallCard(); toast("Roamies is on your home screen"); });
+const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const INSTALL_ICON = '<svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 7.5v7M9 12l3 3 3-3M10.5 18.5h3"/></svg>';
+function renderInstallCard() {
+  for (const id of ["installCard", "installHome"]) {
+    const box = $(id); if (!box) continue;
+    if (isInstalled() || (!installEvt && !isIOS()) || (id === "installHome" && ls.get("gtp-install-later", 0) > Date.now())) { box.innerHTML = ""; continue; }
+    box.innerHTML = `<div class="card-soft install-card"><span class="x-ico">${INSTALL_ICON}</span><div class="grow"><b>Get the Roamies app</b><small class="hint">Opens full screen from your home screen, works offline, and gets reminders.</small></div><div class="install-acts"><button class="btn orange" data-install>Install</button>${id === "installHome" ? `<button class="link" data-install-later>Not now</button>` : ""}</div></div>`;
+    box.querySelector("[data-install]").onclick = installApp;
+    box.querySelector("[data-install-later]")?.addEventListener("click", () => { ls.set("gtp-install-later", Date.now() + 14 * 86400000); renderInstallCard(); });
+  }
+}
+async function installApp() {
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(() => null);
+    installEvt = null; renderInstallCard();
+    if (r?.outcome === "accepted") toast("Installing Roamies…");
+    return;
+  }
+  // iPhone and iPad: Safari has no install button, so show the two taps
+  dialog(`<h2 class="h2">Add Roamies to your Home Screen</h2>
+    <ol class="ios-steps">
+      <li><span class="ios-n">1</span><span>Tap the <b>Share</b> button <svg viewBox="0 0 24 24" class="ios-ic"><path d="M12 3v12M8 7l4-4 4 4M6 11H5v10h14V11h-1"/></svg> at the bottom of Safari (top right on iPad).</span></li>
+      <li><span class="ios-n">2</span><span>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</span></li>
+      <li><span class="ios-n">3</span><span>Open Roamies from your Home Screen. Turn on notifications there to get reminders.</span></li>
+    </ol>
+    ${!/safari/i.test(navigator.userAgent) || /crios|fxios|edgios/i.test(navigator.userAgent) ? `<p class="org-note">On iPhone this only works in Safari. Open this page in Safari first.</p>` : ""}
+    <div class="dlg-actions"><button class="btn ghost" id="iosOk">Got it</button></div>`, (close) => ($("iosOk").onclick = close));
+}
 function renderThemeCard() {
   const box = $("themeCard"); if (!box) return;
   let t = "auto"; try { t = localStorage.getItem("gtp-theme") || "auto"; } catch {}
@@ -1617,7 +1650,7 @@ function render() {
   renderPlanParts();
   renderGroup();
   renderNotifCard($("notifCardYou"));
-  renderShareCard(); renderCopyCard(); renderThemeCard(); renderAdminCard();
+  renderShareCard(); renderCopyCard(); renderThemeCard(); renderAdminCard(); renderInstallCard();
   clearTimeout(S.ogT); S.ogT = setTimeout(refreshOg, 2500);
   wirePeople();
   renderMoney();
@@ -3198,6 +3231,7 @@ function remember(t) {
   ls.set("gtp-recent", list.slice(0, 8));
 }
 function showHome() {
+  renderInstallCard();
   clearInterval(S.poll);
   S.tripId = null;
   closePage(true);

@@ -1821,3 +1821,18 @@ html[data-theme="dark"] .landing{--c-257a43:#257a43;--c-2b5566:#2b5566;--c-2c4a4
 .replan-list small{color:var(--mute);font-size:12.5px}
 .rp-t{flex:none;width:68px;font-weight:700;font-variant-numeric:tabular-nums}
 html[data-theme="dark"] .wx-strip{background:linear-gradient(135deg,#1a2434,var(--soft))}
+
+/* ---- Install as an app ---- */
+.install-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.install-card .x-ico svg{fill:none;stroke:var(--orange);stroke-width:1.7}
+.install-card b{display:block;font-size:16px}
+.install-card small{display:block;margin:2px 0 0}
+.install-card .grow{min-width:180px}
+.install-acts{display:flex;align-items:center;gap:12px}
+.install-acts .btn{min-height:42px}
+#installHome .install-card{margin-top:18px;max-width:560px}
+.ios-steps{list-style:none;margin:12px 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.ios-steps li{display:flex;gap:12px;align-items:flex-start;background:var(--soft);border-radius:14px;padding:12px;font-size:15px}
+.ios-n{width:26px;height:26px;flex:none;border-radius:50%;background:var(--orange);color:#fff;font-weight:700;display:grid;place-items:center;font-size:14px}
+.ios-ic{width:18px;height:18px;vertical-align:-3px;fill:none;stroke:#2f6fe4;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#installHome .install-card{margin-bottom:18px}

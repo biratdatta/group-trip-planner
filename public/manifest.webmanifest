@@ -1,14 +1,30 @@
 {
-  "name": "Roamies",
+  "id": "/",
+  "name": "Roamies: plan a trip together",
   "short_name": "Roamies",
-  "description": "Plan a trip with friends: add places, vote, get a plan for each day.",
-  "start_url": "/",
+  "description": "Plan a trip with friends: add places, vote, get a plan for each day, split costs and share photos.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?source=app",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#ef7f3a",
+  "categories": ["travel", "lifestyle", "social"],
   "icons": [
-    { "src": "logo.svg", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
-  ]
+    { "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "/screen-phone.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Your trip: places, votes and the group" },
+    { "src": "/screen-wide.jpg", "sizes": "1280x800", "type": "image/jpeg", "form_factor": "wide", "label": "Roamies on a laptop" }
+  ],
+  "shortcuts": [
+    { "name": "My trips", "short_name": "Trips", "url": "/?source=shortcut", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "prefer_related_applications": false
 }
