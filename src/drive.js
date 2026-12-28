@@ -49,7 +49,7 @@ export async function exchangeCode(env, code, redirectUri) {
     body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET || "", redirect_uri: redirectUri, grant_type: "authorization_code" }),
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.access_token) throw new Error(d.error_description || "Google didn't connect the Drive");
+  if (!r.ok || !d.access_token) { const e = new Error(d.error_description || "Google didn't connect the Drive"); e.code = d.error || "http_" + r.status; throw e; }
   if (!String(d.scope || "").includes(DRIVE_SCOPE)) throw new Error("Drive access wasn't allowed. Tick the Drive box when Google asks.");
   let email = null;
   try { email = JSON.parse(new TextDecoder().decode(unb64(d.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))).email || null; } catch {}

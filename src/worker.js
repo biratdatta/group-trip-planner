@@ -568,13 +568,13 @@ async function handleApi(request, env) {
     if (parts[1] === "callback" && method === "GET") {
       const st = await db.prepare("SELECT * FROM oauth_states WHERE state = ?").bind(text(url.searchParams.get("state"), 40)).first();
       if (st) await db.prepare("DELETE FROM oauth_states WHERE state = ?").bind(st.state).run();
-      const back = (msg) => Response.redirect(url.origin + "/?drive=" + encodeURIComponent(msg) + (st ? "#" + st.trip_id : ""), 302);
+      const back = (msg, why) => Response.redirect(url.origin + "/?drive=" + encodeURIComponent(msg) + (why ? "&why=" + encodeURIComponent(String(why).slice(0, 40)) : "") + (st ? "#" + st.trip_id : ""), 302);
       if (!st || st.user_id !== user.id || Date.parse(st.created_at) < Date.now() - 3600_000) return back("expired");
       if (url.searchParams.get("error")) return back("cancelled");
       let got;
       try { got = await exchangeCode(env, text(url.searchParams.get("code"), 512), redirectUri); }
-      catch (e) { return back(e.message.includes("Tick") ? "noscope" : "failed"); }
-      if (!got.refresh) return back("failed");
+      catch (e) { console.warn("drive connect", e.code, e.message); return back(e.message.includes("Tick") ? "noscope" : "failed", e.code); }
+      if (!got.refresh) { console.warn("drive connect: no refresh token"); return back("failed", "no_refresh"); }
       const id = randomId(12), sealed = await seal(env, got.refresh), now = new Date().toISOString();
       const old = st.kind === "trip"
         ? await db.prepare("SELECT id FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(st.trip_id).first()

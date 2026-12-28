@@ -611,8 +611,10 @@ async function openTrip(id) {
   const dq = qp.get("drive");
   if (dq) {
     S.tab = "photos";
+    const why = qp.get("why");
     history.replaceState(null, "", location.pathname + location.hash);
-    setTimeout(() => toast({ ok: "Google Drive connected. Photos can go in now.", cancelled: "Drive wasn't connected.", noscope: "Tick the box that lets Roamies add files to Drive, then try again.", expired: "That took too long. Try connecting again." }[dq] || "Couldn't connect Google Drive. Try again.", 4200), 400);
+    const whyText = { invalid_client: "The Google secret saved on the server doesn't match. Set it again.", unauthorized_client: "The Google secret saved on the server doesn't match. Set it again.", redirect_uri_mismatch: "Google hasn't accepted the return address yet. Wait a few minutes and try again.", invalid_grant: "Google's sign-in code expired. Try again.", no_refresh: "Google didn't give lasting access. Try again." }[why];
+    setTimeout(() => toast({ ok: "Google Drive connected. Photos can go in now.", cancelled: "Drive wasn't connected.", noscope: "Tick the box that lets Roamies add files to Drive, then try again.", expired: "That took too long. Try connecting again." }[dq] || `Couldn't connect Google Drive. ${whyText || (why ? `Google said: ${why}` : "Try again.")}`, 7000), 400);
   }
   setTab(S.tab || "home", true);
   render();
