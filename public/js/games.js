@@ -1,4 +1,4 @@
-// The Games side of the Fun tab: the trip's points, games happening now, and every game's screen.
+// The Games side of the Crew tab: the trip's points, games happening now, and every game's screen.
 // Shared games (everyone on their own phone) are stored on the server and checked every few seconds
 // while you're looking; pass-the-phone games run on one phone and only save the points at the end.
 import * as GC from "./gamecore.js";
@@ -349,7 +349,7 @@ function mafiaHtml(g) {
   if (s.phase === "lobby") {
     const inGame = s.players.includes(m);
     return `${head(g, `${s.players.length} player${s.players.length === 1 ? "" : "s"} so far`)}<div class="gm-chips">${s.players.map((p) => `<span class="chip on">${esc(p)}</span>`).join("")}</div>
-      <p class="hint">${s.players.length < GC.MAFIA_MIN ? `Waiting for at least ${GC.MAFIA_MIN} players. Everyone opens Fun → Games and taps Join.` : isBoss ? "Everyone in? Start the game when you're ready." : `Waiting for ${esc(g.by)} to start.`}</p>
+      <p class="hint">${s.players.length < GC.MAFIA_MIN ? `Waiting for at least ${GC.MAFIA_MIN} players. Everyone opens Crew → Games and taps Join.` : isBoss ? "Everyone in? Start the game when you're ready." : `Waiting for ${esc(g.by)} to start.`}</p>
       ${foot(g, `${inGame ? (m !== g.by ? `<button class="btn ghost" data-leave>Leave</button>` : "") : `<button class="btn orange" data-join>Join</button>`}${isBoss ? `<button class="btn orange" data-start ${s.players.length < GC.MAFIA_MIN ? "disabled" : ""}>Start game</button>` : ""}`)}`;
   }
   if (s.phase === "over") return `${head(g, "Game over")}<div class="gm-winner"><span class="gm-ic big">${ti(s.winner === "mafia" ? "spy" : "users")}</span><b>${s.winner === "mafia" ? "The mafia win!" : "The village wins!"}</b><small>Winners get 5 points each</small></div>

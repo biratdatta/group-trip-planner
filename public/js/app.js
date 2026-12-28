@@ -4066,7 +4066,7 @@ function setTab(tab, first) {
   }
   if (!first) closePage(true);
 }
-// The Fun tab: Photos or Games
+// The Crew tab: Photos or Games
 initGames({ get S() { return S; }, $, esc, ti, toast, busy, dialog, avatar, isOrg, money: (c, cur) => fmtMoney(c, cur), goPhotos: (upload) => { setFunPart("photos"); if (upload) setTimeout(() => $("phFiles").click(), 50); }, onGames: () => renderGameBanner() });
 try { S.funPart = sessionStorage.getItem("gtp-fun") || "photos"; } catch {}
 function setFunPart(part) {
