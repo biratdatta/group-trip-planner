@@ -2703,11 +2703,13 @@ function renderGroup() {
     const mem = members.find((m) => m.name === n);
     const role = mem?.organizer ? "owner" : mem?.role || "member";
     const canManage = isOrg() && mem && role !== "owner" && n !== S.me;
-    return `<li>${avatar(n, "sm")}<div class="grow"><b class="name-line">${esc(n)}${n === S.me ? " (you)" : ""}${role !== "member" ? `<span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>` : ""}</b><span>${added} added · ${voted} votes</span></div>${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
+    return `<li data-person="${esc(n)}" class="tappable">${avatar(n, "sm")}<div class="grow"><b class="name-line">${esc(n)}${n === S.me ? " (you)" : ""}${role !== "member" ? `<span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>` : ""}</b><span>${added} added · ${voted} votes</span></div>${canManage ? `<button class="round sm-round" data-manage="${esc(n)}" aria-label="Options for ${esc(n)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>` : ""}</li>`;
   }).join("") + (trip.groupSize && names.size < trip.groupSize ? `<li><span class="avatar sm" style="background:#c9cdd1">+${trip.groupSize - names.size}</span><div><b>Still to join</b><span>Send them the link above</span></div></li>` : "");
 }
 function wirePeople() {
-  $("memberList").querySelectorAll("[data-manage]").forEach((b) => (b.onclick = () => manageMember(b.dataset.manage)));
+  $("memberList").querySelectorAll("[data-manage]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); manageMember(b.dataset.manage); }));
+  // Anyone can tap a person to see what they've added, voted and paid
+  $("memberList").querySelectorAll("li[data-person]").forEach((li) => (li.onclick = () => manageMember(li.dataset.person)));
   const removed = S.data.removed || [];
   $("removedBox").innerHTML = isOrg() && removed.length ? `<div class="sec-head"><h2 class="h1">Removed</h2></div><p class="hint">They can't open this trip, even with the link.</p>
     <ul class="members">${removed.map((r) => `<li>${avatar(r.name || "?", "sm")}<div class="grow"><b>${esc(r.name || "Someone")}</b><span>Removed ${esc(new Date(r.at).toLocaleDateString())}</span></div><button class="btn ghost" data-back="${esc(r.userId)}">Let back in</button></li>`).join("")}</ul>` : "";
@@ -2721,21 +2723,34 @@ function manageMember(n) {
   const added = places.filter((p) => p.added_by === n).length;
   const voted = votes.filter((v) => v.voter === n).length;
   const owner = isOwner();
-  const canRemove = role !== "co" || owner;
+  const manage = isOrg() && role !== "owner" && n !== S.me;
+  const canRemove = manage && (role !== "co" || owner);
   const signedIn = mem.signedIn !== false;
   const roleRow = (r) => `<button class="role-opt ${role === r ? "on" : ""}" data-role="${r}" ${!signedIn && r !== "member" ? "disabled" : ""} aria-pressed="${role === r}">
       <span class="role-ic r-${r}">${ROLE_ICON[r]}</span><span class="grow"><b>${ROLE_INFO[r].label}</b><small>${ROLE_INFO[r].desc}</small></span><span class="role-check" aria-hidden="true"></span></button>`;
   dialog(`<div class="person-head">${avatar(n, "lg")}<div class="grow"><h2 class="h1 dlg-title">${esc(n)}</h2>
       <span class="role-badge r-${role}">${ROLE_INFO[role].label}</span>${mem.joined_at ? `<span class="joined">Joined ${esc(new Date(mem.joined_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }))}</span>` : ""}</div></div>
-    <div class="person-stats"><div><b>${added}</b><span>places added</span></div><div><b>${voted}</b><span>votes</span></div>
-      <div><b class="${owe > 0 ? "pos" : owe < 0 ? "neg" : ""}">${owe ? money(Math.abs(owe)) : "Settled"}</b><span>${owe > 0 ? "is owed" : owe < 0 ? "owes" : "money"}</span></div></div>
-    ${owner ? `<p class="person-label">Role</p><div class="role-list">${["member", "co", "money"].map(roleRow).join("")}</div>
+    <div class="person-stats" role="tablist"><button data-pt="places" aria-expanded="false"><b>${added}</b><span>places added</span></button><button data-pt="votes" aria-expanded="false"><b>${voted}</b><span>votes</span></button>
+      <button data-pt="money" aria-expanded="false"><b class="${owe > 0 ? "pos" : owe < 0 ? "neg" : ""}">${owe ? money(Math.abs(owe)) : "Settled"}</b><span>${owe > 0 ? "is owed" : owe < 0 ? "owes" : "money"}</span></button></div>
+    <p class="hint person-tap">Tap a box to see the list.</p>
+    <div id="personDetail" class="person-detail" hidden></div>
+    ${owner && manage ? `<p class="person-label">Role</p><div class="role-list">${["member", "co", "money"].map(roleRow).join("")}</div>
       ${!signedIn ? `<p class="hint">${esc(n)} hasn't signed in to this trip yet, so they can't get a role.</p>` : ""}` : ""}
     <div class="person-actions">
-      ${owner && signedIn ? `<button class="person-act" data-a="org"><span class="grow"><b>Hand over the trip</b><small>Make ${esc(n)} the organizer. You stay on as co-organizer.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
+      ${owner && manage && signedIn ? `<button class="person-act" data-a="org"><span class="grow"><b>Hand over the trip</b><small>Make ${esc(n)} the organizer. You stay on as co-organizer.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : ""}
       ${canRemove ? `<button class="person-act danger" data-a="remove"><span class="grow"><b>Remove from trip</b><small>Their votes go. Places and expenses they added stay. They can't rejoin with the link.</small></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>` : `<p class="hint">Only ${esc(orgName())} can remove a co-organizer.</p>`}
     </div>`,
     (close) => {
+      const box = $("personDetail");
+      document.querySelectorAll("#dialogBody [data-pt]").forEach((b) => (b.onclick = () => {
+        const open = b.getAttribute("aria-expanded") === "true";
+        document.querySelectorAll("#dialogBody [data-pt]").forEach((x) => { x.setAttribute("aria-expanded", "false"); x.classList.remove("on"); });
+        if (open) { box.hidden = true; return; }
+        b.setAttribute("aria-expanded", "true"); b.classList.add("on");
+        box.innerHTML = personDetail(n, b.dataset.pt); box.hidden = false;
+        $("dialogBody").querySelector(".person-tap")?.remove();
+      }));
+      box.onclick = (e) => { const pl = e.target.closest("[data-pplace]"); if (pl) { close(); openPlace(pl.dataset.pplace); } const ex = e.target.closest("[data-pexp]"); if (ex) { close(); setTab("money"); setTimeout(() => document.querySelector(`[data-exp="${CSS.escape(ex.dataset.pexp)}"]`)?.click(), 250); } };
       document.querySelectorAll("#dialogBody [data-role]").forEach((b) => (b.onclick = async () => {
         const r = b.dataset.role;
         if (r === role) return;
@@ -2753,6 +2768,33 @@ function manageMember(n) {
         }
       }));
     });
+}
+// The lists behind a person's numbers: places they added, how they voted, what they paid
+function personDetail(n, what) {
+  const { places, votes, expenses } = S.data;
+  const you = n === S.me;
+  const item = (inner, attr) => `<li><button class="pd-row" ${attr}>${inner}<svg class="pd-go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></li>`;
+  const art = (p) => `<span class="pd-art">${placeArt(p)}</span>`;
+  if (what === "places") {
+    const list = places.filter((p) => p.added_by === n).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    if (!list.length) return `<p class="hint pd-empty">${you ? "You haven't" : `${esc(n)} hasn't`} added any places yet.</p>`;
+    return `<ul class="pd-list">${list.map((p) => { const t = tally(p.id, votes); return item(`${art(p)}<span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")} · ${t.yes} yes${t.no ? ` · ${t.no} no` : ""}</small></span><span class="pill ${t.status}">${statusWord(t.status)}</span>`, `data-pplace="${esc(p.id)}"`); }).join("")}</ul>`;
+  }
+  if (what === "votes") {
+    const list = votes.filter((v) => v.voter === n).map((v) => ({ v, p: placeById(v.place_id) })).filter((x) => x.p);
+    if (!list.length) return `<p class="hint pd-empty">${you ? "You haven't" : `${esc(n)} hasn't`} voted yet.</p>`;
+    const yes = list.filter((x) => x.v.value > 0), no = list.filter((x) => x.v.value < 0);
+    const block = (arr, label, cls) => arr.length ? `<p class="pd-sub">${label} <span>${arr.length}</span></p><ul class="pd-list">${arr.map(({ p }) => item(`${art(p)}<span class="grow"><b>${esc(p.name)}</b><small>${esc(CATEGORIES[p.category] || "Place")}</small></span><span class="pd-vote ${cls}">${cls === "y" ? "Yes" : "Skip"}</span>`, `data-pplace="${esc(p.id)}"`)).join("")}</ul>` : "";
+    return block(yes, "Wants to go", "y") + block(no, "Would skip", "n");
+  }
+  const paid = (expenses || []).filter((e) => e.paid_by === n && e.kind !== "payment");
+  const pays = (expenses || []).filter((e) => e.kind === "payment" && (e.paid_by === n || e.split[0]?.name === n));
+  const share = myShare(expenses || [], n), paidTotal = paid.reduce((s, e) => s + e.amount, 0);
+  const owe = balances(expenses || []).get(n) || 0;
+  const day = (e) => new Date((e.spent_on || e.created_at || "").slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `<div class="pd-money"><div><small>Paid</small><b>${money(paidTotal)}</b></div><div><small>${you ? "Your" : "Their"} share</small><b>${money(share)}</b></div><div><small>${owe > 0 ? "Gets back" : owe < 0 ? "Owes" : "Balance"}</small><b class="${owe > 0 ? "pos" : owe < 0 ? "neg" : ""}">${owe ? money(Math.abs(owe)) : "Settled"}</b></div></div>
+    ${paid.length ? `<p class="pd-sub">${you ? "You" : esc(n)} paid for <span>${paid.length}</span></p><ul class="pd-list">${paid.map((e) => item(`<span class="pd-ic">${expIcon(e.category)}</span><span class="grow"><b>${esc(e.description || "Expense")}</b><small>${esc(day(e))} · split ${e.split.length} way${e.split.length === 1 ? "" : "s"}</small></span><b class="pd-amt">${money(e.amount)}</b>`, `data-pexp="${esc(e.id)}"`)).join("")}</ul>` : `<p class="hint pd-empty">${you ? "You haven't" : `${esc(n)} hasn't`} paid for anything yet.</p>`}
+    ${pays.length ? `<p class="pd-sub">Paybacks <span>${pays.length}</span></p><ul class="pd-list">${pays.map((e) => item(`<span class="pd-ic">${expIcon("payment")}</span><span class="grow"><b>${esc(e.paid_by)} paid ${esc(e.split[0]?.name || "")}</b><small>${esc(day(e))}</small></span><b class="pd-amt">${money(e.amount)}</b>`, `data-pexp="${esc(e.id)}"`)).join("")}</ul>` : ""}`;
 }
 function renderSettings() {
   const { trip } = S.data;

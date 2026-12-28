@@ -1711,3 +1711,37 @@ html[data-theme="dark"] .landing{--c-257a43:#257a43;--c-2b5566:#2b5566;--c-2c4a4
 .sort-btn{border:0;background:var(--soft);color:var(--ink);font:inherit;font-weight:600;font-size:14px;border-radius:999px;padding:7px 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .sort-btn span{font-size:11px;color:var(--mute)}
 @media (hover:hover){.sort-btn:hover{background:var(--c-ecece8,#ecece8)}}
+
+/* ---- what a person has added, voted, paid ---- */
+.members li.tappable{cursor:pointer;transition:background-color .15s}
+@media (hover:hover){.members li.tappable:hover{background:var(--c-ecece8,#ecece8)}}
+.person-stats button{border:2px solid transparent;background:var(--soft);border-radius:16px;padding:10px 12px;text-align:center;font:inherit;color:inherit;cursor:pointer;transition:border-color .15s,background-color .15s}
+.person-stats button.on{border-color:var(--orange);background:var(--card)}
+@media (hover:hover){.person-stats button:not(.on):hover{background:var(--c-ecece8,#ecece8)}}
+.person-stats button span{display:block;color:var(--mute);font-size:12.5px}
+.person-tap{text-align:center;margin:6px 0 0;font-size:13px}
+.person-detail{margin:12px 0 6px;max-height:min(46vh,380px);overflow:auto;animation:fadeIn .2s ease}
+.pd-list{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:6px}
+.pd-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:var(--soft);border-radius:14px;padding:8px 10px 8px 8px;font:inherit;color:inherit;text-align:left;cursor:pointer}
+@media (hover:hover){.pd-row:hover{background:var(--c-ecece8,#ecece8)}}
+.pd-row .grow{min-width:0}
+.pd-row b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pd-row small{display:block;color:var(--mute);font-size:12.5px}
+.pd-art{width:40px;height:40px;flex:none;border-radius:10px;overflow:hidden}
+.pd-art svg{width:100%;height:100%;display:block}
+.pd-ic .exp-ic{width:40px;height:40px}
+.pd-go{width:16px;height:16px;flex:none;fill:none;stroke:var(--mute);stroke-width:2;stroke-linecap:round}
+.pd-row .pill{flex:none}
+.pd-vote{flex:none;font-size:12.5px;font-weight:700;border-radius:999px;padding:3px 10px}
+.pd-vote.y{background:var(--c-e5f4ea,#e5f4ea);color:var(--c-257a43,#257a43)}
+.pd-vote.n{background:var(--c-fff1e6,#fff1e6);color:var(--no)}
+.pd-amt{flex:none;font-size:15px;font-variant-numeric:tabular-nums}
+.pd-sub{font-weight:700;font-size:14px;margin:12px 2px 8px}
+.pd-sub:first-child{margin-top:0}
+.pd-sub span{color:var(--mute);font-weight:500}
+.pd-empty{text-align:center;padding:10px 0;margin:0}
+.pd-money{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:4px}
+.pd-money div{background:var(--soft);border-radius:12px;padding:8px 10px}
+.pd-money small{display:block;color:var(--mute);font-size:12px}
+.pd-money b{font-size:15px;font-variant-numeric:tabular-nums}
+.pd-money b.pos{color:var(--c-257a43)}.pd-money b.neg{color:var(--no)}
