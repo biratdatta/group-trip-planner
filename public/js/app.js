@@ -634,7 +634,7 @@ function wrappedData() {
 }
 async function openWrapped() {
   toast("Making your recap…", 1200);
-  try { await Promise.all([document.fonts.load("800 100px Outfit"), document.fonts.load("600 50px Outfit"), document.fonts.load("500 40px Outfit")]); } catch {}
+  try { await Promise.all([document.fonts.load("800 100px Inter"), document.fonts.load("600 50px Inter"), document.fonts.load("500 40px Inter")]); } catch {}
   const { drawWrapped } = await import("./wrapped.js");
   const slides = drawWrapped(wrappedData());
   const blobs = await Promise.all(slides.map((c) => new Promise((res) => c.toBlob(res, "image/png"))));
@@ -1471,7 +1471,7 @@ function ticketHtml(tk, size = "") {
 async function ticketPng(tk) {
   const { p, no, at, who } = tk, col = TK_COLOR[p.category] || TK_COLOR.other;
   const W = 1080, H = 1350, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
-  const font = (w, s) => `${w} ${s}px Outfit, system-ui, sans-serif`;
+  const font = (w, s) => `${w} ${s}px Inter, system-ui, sans-serif`;
   g.fillStyle = "#dcedf5"; g.fillRect(0, 0, W, H);
   const card = new Path2D(); card.roundRect(110, 120, 860, 1110, 48); g.save(); g.shadowColor = "rgba(31,74,90,.25)"; g.shadowBlur = 60; g.shadowOffsetY = 24; g.fillStyle = "#fff"; g.fill(card); g.restore();
   g.save(); g.clip(card); g.fillStyle = col; g.globalAlpha = .12; g.fillRect(110, 120, 860, 560); g.restore();
@@ -2060,6 +2060,43 @@ async function addPlace(r) {
   await reload();
   toast(res.duplicate ? `${r.name} is already on the list` : `Added ${r.name}. Your vote counts as a yes.`);
   return res.id;
+}
+
+// ---- Phone Back button --------------------------------------------------------------------------
+// Each open layer (a tab other than Home, a full-screen page, a dialog or sheet) gets its own history
+// entry, so Back closes the top one instead of leaving the app. Layers closed from inside the app
+// take their entry back off. Everything opens through #dialog or #page, so watching those covers all.
+const BACK = { depth: 0, ignore: 0, t: 0 };
+function backLayers() {
+  const inTrip = !$("tripView").hidden;
+  return [inTrip && S.tab && S.tab !== "home" ? "tab" : null, inTrip && !$("page").hidden && S.page ? "page" : null, !$("dialog").hidden ? "dialog" : null].filter(Boolean);
+}
+function syncBack() {
+  clearTimeout(BACK.t);
+  BACK.t = setTimeout(() => {
+    const want = backLayers().length;
+    if (want > BACK.depth) { for (let k = BACK.depth; k < want; k++) history.pushState({ gtpLayer: k + 1 }, ""); BACK.depth = want; }
+    else if (want < BACK.depth) {
+      const n = BACK.depth - want; BACK.depth = want;
+      // Only step back over our own entries (never across a trip link someone just opened)
+      if (history.state?.gtpLayer) { BACK.ignore++; history.go(-Math.min(n, history.state.gtpLayer)); }
+    }
+  }, 0);
+}
+addEventListener("popstate", () => {
+  if (BACK.ignore) { BACK.ignore--; return; }
+  if (!BACK.depth) return;
+  BACK.depth--;
+  const top = backLayers().pop();
+  if (top === "dialog") $("dialog").hidden = true;
+  else if (top === "page") closePage();
+  else if (top === "tab") setTab("home");
+  syncBack();
+});
+if (history.state?.gtpLayer) history.replaceState(null, ""); // reloaded with a layer open: start clean
+{
+  const watch = new MutationObserver(syncBack);
+  for (const id of ["dialog", "page", "tripView", "home"]) if ($(id)) watch.observe($(id), { attributes: true, attributeFilter: ["hidden"] });
 }
 
 // ---- detail page: a place ------------------------------------------------------------------------
@@ -3615,6 +3652,7 @@ function wireHome() {
 // ---- tabs & wiring -----------------------------------------------------------------------------------
 function setTab(tab, first) {
   S.tab = tab;
+  syncBack();
   document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
   if (tab === "group" || tab === "settings") return setTripTab(tab === "group" ? "tripPeople" : "tripSettings", first);
   for (const t of ["home", "map", "plan", "money", "photos", "trip"]) $(`tab-${t}`).hidden = t !== tab;

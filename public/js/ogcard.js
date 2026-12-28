@@ -19,7 +19,7 @@ function wrap(g, text, maxW, maxLines) {
 export async function drawOgCard(opts) {
   const W = 1200, H = 630, c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d");
-  const font = (w, s) => `${w} ${s}px Outfit, system-ui, -apple-system, sans-serif`;
+  const font = (w, s) => `${w} ${s}px Inter, system-ui, -apple-system, sans-serif`;
   try { await document.fonts?.load(font(800, 80)); await document.fonts?.load(font(500, 30)); } catch {}
   // sky to sand
   const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#dcedf5"); bg.addColorStop(1, "#f7ead0");

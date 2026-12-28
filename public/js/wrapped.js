@@ -1,7 +1,7 @@
 // Trip Wrapped: story-sized recap slides (1080 x 1920) drawn on the phone, saved or shared as pictures.
 // app.js gathers the numbers; this file only draws.
 const W = 1080, H = 1920;
-const FONT = "Outfit, system-ui, -apple-system, Segoe UI, sans-serif";
+const FONT = "Inter, system-ui, -apple-system, Segoe UI, sans-serif";
 const INK = "#16191d", CREAM = "#fff8f1", ORANGE = "#e8772e";
 
 function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
