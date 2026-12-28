@@ -102,6 +102,415 @@ function dialog(html, wire) {
   wire?.(close);
   return close;
 }
+// ---- small helpers for the features below ----
+const nowIso = () => new Date().toISOString();
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+const whenText = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const canEditOwn = (by) => (by && by === S.me) || isOrg();
+const X_ICON = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const XI = {
+  bag: '<svg viewBox="0 0 24 24"><rect x="4" y="7.5" width="16" height="12.5" rx="3"/><path d="M9 7.5V6a3 3 0 0 1 6 0v1.5M4 12.5h16"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
+  poll: '<svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
+  send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-7-6 16-3-6.5z"/><path d="M11 14.5L20 5"/></svg>',
+  live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+const dots = (id, attrs = "") => `<button class="round sm xmenu" ${attrs} aria-label="More" data-menu="${esc(id)}"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg></button>`;
+
+// ---- Plan tab: Days | Packing | Reminders ----
+S.planPart = "days";
+function setPlanPart(part) {
+  S.planPart = part;
+  $("planSwitch").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.part === part));
+  $("planDays").hidden = part !== "days";
+  $("planPacking").hidden = part !== "packing";
+  $("planReminders").hidden = part !== "reminders";
+  if (part === "packing") renderPacking();
+  if (part === "reminders") renderReminders();
+}
+function renderPlanParts() {
+  const pk = S.data.packing || [], rm = (S.data.reminders || []).filter((r) => !r.sent);
+  const unclaimed = pk.filter((x) => !x.claimed_by).length;
+  $("planSwitch").innerHTML = `<button data-part="days">Days</button><button data-part="packing">Packing${pk.length ? `<i class="pill-n${unclaimed ? " warn" : ""}">${unclaimed || pk.length}</i>` : ""}</button><button data-part="reminders">Reminders${rm.length ? `<i class="pill-n">${rm.length}</i>` : ""}</button>`;
+  setPlanPart(S.planPart);
+}
+
+// ---- Packing list ----
+S.pkFilter = "all";
+const PK_IDEAS = ["Sunscreen", "Power bank", "Speaker", "First aid kit", "Snacks", "Playing cards", "Chargers", "Umbrella", "Towels", "Mosquito spray"];
+function renderPacking() {
+  const all = S.data.packing || [];
+  const list = all.filter((x) => S.pkFilter === "mine" ? x.claimed_by === S.me : S.pkFilter === "nobody" ? !x.claimed_by : true);
+  const done = all.filter((x) => x.done).length, nobody = all.filter((x) => !x.claimed_by).length;
+  const have = new Set(all.map((x) => x.text.toLowerCase()));
+  const ideas = PK_IDEAS.filter((i) => !have.has(i.toLowerCase())).slice(0, 6);
+  $("planPacking").innerHTML = `
+    <div class="card-soft pk-head">
+      <div class="pk-top"><span class="x-ico">${XI.bag}</span><div class="grow"><h2 class="h2">Packing list</h2><p class="hint">Say what you'll bring, so nothing's forgotten and nothing's packed twice.</p></div></div>
+      <form id="pkForm" class="pk-form" autocomplete="off">
+        <input id="pkText" class="pill-input plain" placeholder="Add something, like a speaker" maxlength="80">
+        <button class="btn orange" type="submit">Add</button>
+      </form>
+      <label class="pk-claim"><input type="checkbox" id="pkMine" checked> I'll bring it</label>
+      ${ideas.length ? `<div class="pk-ideas">${ideas.map((i) => `<button class="chip xs" data-idea="${esc(i)}">+ ${esc(i)}</button>`).join("")}</div>` : ""}
+    </div>
+    ${all.length ? `
+    <div class="pk-bar"><div class="pk-progress"><i style="width:${Math.round((done / all.length) * 100)}%"></i></div><span>${done} of ${all.length} packed${nobody ? ` · <b>${nobody} still need someone</b>` : ""}</span></div>
+    <div class="seg pk-filter" id="pkFilter"><button data-f="all">All</button><button data-f="mine">Mine</button><button data-f="nobody">Nobody yet</button></div>
+    <ul class="pk-list">${list.map(pkRow).join("") || `<li class="pk-empty">${S.pkFilter === "mine" ? "You haven't said you'll bring anything yet." : "Everything has someone bringing it. 🎉"}</li>`}</ul>`
+    : `<div class="empty-state slim"><b>Nothing on the list yet</b>Add what the group needs, then everyone picks what they'll bring.</div>`}`;
+  $("pkFilter")?.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === S.pkFilter));
+}
+function pkRow(x) {
+  const mine = x.claimed_by === S.me;
+  return `<li class="pk-row${x.done ? " done" : ""}" data-pk="${esc(x.id)}">
+    <button class="pk-check${x.done ? " on" : ""}" data-act="done" aria-label="${x.done ? "Not packed" : "Packed"}" ${x.claimed_by && !mine && !isOrg() ? "disabled" : ""}>${XI.check}</button>
+    <div class="grow"><b>${esc(x.text)}</b>${x.claimed_by
+      ? `<span class="pk-who">${avatar(x.claimed_by, "xs")}${mine ? "You're bringing it" : `${esc(x.claimed_by)} is bringing it`}</span>`
+      : `<button class="pk-take" data-act="claim">Nobody yet · I'll bring it</button>`}</div>
+    ${mine || canEditOwn(x.added_by) ? dots(x.id, 'data-kind="pk"') : ""}
+  </li>`;
+}
+function wirePacking() {
+  const box = $("planPacking");
+  box.addEventListener("submit", async (e) => {
+    if (e.target.id !== "pkForm") return;
+    e.preventDefault();
+    const t = $("pkText").value.trim(); if (!t) return;
+    await busy(e.target.querySelector("button"), async () => { await S.store.addPacking(S.tripId, t, $("pkMine").checked, S.me); await reload(); setTimeout(() => $("pkText")?.focus(), 50); });
+  });
+  box.addEventListener("click", async (e) => {
+    const idea = e.target.closest("[data-idea]");
+    if (idea) return busy(idea, async () => { await S.store.addPacking(S.tripId, idea.dataset.idea, $("pkMine")?.checked, S.me); await reload(); });
+    const f = e.target.closest("[data-f]");
+    if (f) { S.pkFilter = f.dataset.f; return renderPacking(); }
+    const row = e.target.closest("[data-pk]"); if (!row) return;
+    const x = (S.data.packing || []).find((i) => i.id === row.dataset.pk); if (!x) return;
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "claim") return busy(null, async () => { await S.store.updatePacking(S.tripId, x.id, { claim: true }, S.me); await reload(); });
+    if (act === "done") return busy(null, async () => { await S.store.updatePacking(S.tripId, x.id, x.claimed_by ? { done: !x.done } : { claim: true, done: true }, S.me); await reload(); });
+    if (e.target.closest("[data-menu]")) {
+      const opts = [];
+      if (x.claimed_by === S.me || (x.claimed_by && isOrg())) opts.push(["drop", x.claimed_by === S.me ? "I can't bring it after all" : `Take it off ${x.claimed_by}`]);
+      if (canEditOwn(x.added_by)) opts.push(["del", "Remove from the list", true]);
+      const pick = await menuBox(x.text, opts);
+      if (pick === "drop") await busy(null, async () => { await S.store.updatePacking(S.tripId, x.id, { claim: false }, S.me); await reload(); });
+      if (pick === "del") await busy(null, async () => { await S.store.deletePacking(S.tripId, x.id); await reload(); });
+    }
+  });
+}
+// A simple list of choices in the bottom sheet. Resolves with the chosen key, or null.
+function menuBox(title, options) {
+  return new Promise((resolve) => {
+    let done = false;
+    const close = dialog(`<h2 class="h2 menu-title">${esc(title)}</h2><div class="menu-list">${options.map(([k, label, danger]) => `<button class="menu-item${danger ? " danger" : ""}" data-k="${esc(k)}">${esc(label)}</button>`).join("")}<button class="menu-item ghost" data-k="">Cancel</button></div>`, (c) => {
+      $("dialogBody").querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { done = true; c(); resolve(b.dataset.k || null); }));
+    });
+    const obs = new MutationObserver(() => { if ($("dialog").hidden) { obs.disconnect(); if (!done) resolve(null); } });
+    obs.observe($("dialog"), { attributes: true, attributeFilter: ["hidden"] });
+    void close;
+  });
+}
+
+// ---- Reminders (and phone notifications) ----
+function defaultReminderTime() {
+  const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0);
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+function renderReminders() {
+  const all = S.data.reminders || [];
+  const up = all.filter((r) => !r.sent), past = all.filter((r) => r.sent).reverse().slice(0, 10);
+  $("planReminders").innerHTML = `
+    <div id="notifSlot"></div>
+    <div class="card-soft">
+      <div class="pk-top"><span class="x-ico">${XI.bell}</span><div class="grow"><h2 class="h2">Remind the group</h2><p class="hint">Pops up on everyone's phone at the time you pick. Good for checkout times, early starts and bookings.</p></div></div>
+      <form id="rmForm" class="rm-form" autocomplete="off">
+        <input id="rmText" class="pill-input plain" placeholder="Checkout at 11, bags in the lobby" maxlength="140">
+        <div class="rm-row"><input id="rmAt" type="datetime-local" class="pill-input plain" value="${defaultReminderTime()}"><button class="btn orange" type="submit">Set reminder</button></div>
+      </form>
+    </div>
+    <div class="sec-head"><h2 class="h1">Coming up</h2></div>
+    ${up.length ? `<ul class="rm-list">${up.map((r) => `<li class="rm-item"><span class="rm-when"><b>${esc(new Date(r.fire_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</b><small>${esc(new Date(r.fire_at).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}</small></span><div class="grow"><b>${esc(r.text)}</b><small>Set by ${esc(r.created_by || "someone")}</small></div>${canEditOwn(r.created_by) ? `<button class="round sm" data-rmdel="${esc(r.id)}" aria-label="Delete reminder">${X_ICON}</button>` : ""}</li>`).join("")}</ul>`
+      : `<div class="empty-state slim"><b>No reminders yet</b>Set one above. On trip days, Roamies also sends a morning note with what's planned.</div>`}
+    ${past.length ? `<details class="rm-past"><summary>Sent recently (${past.length})</summary><ul class="rm-list">${past.map((r) => `<li class="rm-item sent"><span class="rm-when"><b>${esc(new Date(r.fire_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</b><small>${esc(new Date(r.fire_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }))}</small></span><div class="grow"><b>${esc(r.text)}</b></div></li>`).join("")}</ul></details>` : ""}`;
+  renderNotifCard($("notifSlot"));
+}
+function wireReminders() {
+  const box = $("planReminders");
+  box.addEventListener("submit", async (e) => {
+    if (e.target.id !== "rmForm") return;
+    e.preventDefault();
+    const t = $("rmText").value.trim(), at = $("rmAt").value;
+    if (!t) return toast("Write the reminder first");
+    if (!at) return toast("Pick a date and time");
+    const when = new Date(at);
+    if (when < new Date()) return toast("Pick a time in the future");
+    await busy(e.target.querySelector("button[type=submit]"), async () => {
+      await S.store.addReminder(S.tripId, t, when.toISOString(), S.me); await reload();
+      toast(`Set for ${whenText(when.toISOString())}`);
+      if ((await pushStatus()) === "off") setTimeout(() => toast("Turn on notifications on this phone to get it too.", 3600), 2700);
+    });
+  });
+  box.addEventListener("click", (e) => {
+    const d = e.target.closest("[data-rmdel]");
+    if (d) busy(d, async () => { await S.store.deleteReminder(S.tripId, d.dataset.rmdel); await reload(); toast("Reminder deleted"); });
+  });
+}
+// Phone notifications on this device
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+async function pushStatus() {
+  if (S.store.demo) return "demo";
+  if (!("serviceWorker" in navigator) || !("Notification" in window)) return isIOS() && !standalone() ? "ios-install" : "unsupported";
+  if (!("PushManager" in window)) return isIOS() && !standalone() ? "ios-install" : "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  return sub ? "on" : "off";
+}
+const b64ToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+async function pushOn() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error(perm === "denied" ? "Notifications are blocked for Roamies in this browser's settings" : "Notifications weren't allowed");
+  const key = await S.store.pushKey();
+  if (!key) throw new Error("Notifications aren't switched on on the server yet");
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await S.store.pushSubscribe(sub.toJSON(), new Date().getTimezoneOffset());
+}
+async function pushOff() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (sub) { await S.store.pushUnsubscribe(sub.endpoint).catch(() => {}); await sub.unsubscribe(); }
+}
+// Keep the phone's time zone up to date (it changes when you travel)
+async function pushRefresh() {
+  try { if ((await pushStatus()) !== "on") return; const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await S.store.pushSubscribe(sub.toJSON(), new Date().getTimezoneOffset()); } catch {}
+}
+async function renderNotifCard(slot) {
+  if (!slot) return;
+  const st = await pushStatus();
+  const msg = {
+    demo: ["Notifications", "Reminders reach phones on the live app, not in the demo.", ""],
+    "ios-install": ["Get reminders on your iPhone", "First add Roamies to your Home Screen: tap Share, then “Add to Home Screen”. Open it from there and turn notifications on.", ""],
+    unsupported: ["Notifications", "This browser can't show notifications. Try Chrome, or Safari on an iPhone with Roamies added to the Home Screen.", ""],
+    denied: ["Notifications are blocked", "Allow notifications for this site in your browser settings, then come back here.", ""],
+    off: ["Notifications are off on this device", "Turn them on to get reminders and a morning note on trip days.", `<button class="btn orange" data-push="on">${XI.bell}Turn on</button>`],
+    on: ["Notifications are on", "Reminders and the morning note come to this device.", `<button class="btn ghost" data-push="test">Send a test</button><button class="btn ghost" data-push="off">Turn off</button>`],
+  }[st];
+  slot.innerHTML = `<div class="card-soft notif-card ${st}"><span class="x-ico${st === "on" ? " on" : ""}">${XI.bell}</span><div class="grow"><b>${msg[0]}</b><p class="hint">${msg[1]}</p>${msg[2] ? `<div class="notif-acts">${msg[2]}</div>` : ""}</div></div>`;
+  slot.onclick = async (e) => {
+    const b = e.target.closest("[data-push]"); if (!b) return;
+    await busy(b, async () => {
+      if (b.dataset.push === "on") { await pushOn(); toast("Notifications are on"); }
+      if (b.dataset.push === "off") { await pushOff(); toast("Notifications are off on this device"); }
+      if (b.dataset.push === "test") { await S.store.pushTest(); toast("Sent. It should pop up in a moment."); }
+      renderNotifCard(slot);
+    });
+  };
+}
+
+// ---- Quick polls (Home) ----
+S.showClosedPolls = false;
+function renderPolls() {
+  const polls = S.data.polls || [];
+  const open = polls.filter((p) => !p.closed), closed = polls.filter((p) => p.closed);
+  $("pollsBox").innerHTML = polls.length ? `
+    <div class="sec-head"><h2 class="h1">Polls</h2><button class="link" id="pollNew">+ Ask the group</button></div>
+    <div class="polls">${open.map(pollCard).join("")}</div>
+    ${closed.length ? `<button class="link poll-more" id="pollClosedT">${S.showClosedPolls ? "Hide" : "Show"} ${closed.length} closed poll${closed.length > 1 ? "s" : ""}</button>${S.showClosedPolls ? `<div class="polls">${closed.map(pollCard).join("")}</div>` : ""}` : ""}`
+    : `<button class="poll-cta" id="pollNew"><span class="x-ico">${XI.poll}</span><span class="grow"><b>Can't agree on something?</b><small>Ask the group: dates, dinner spot, what time to leave</small></span><span class="poll-cta-go">Ask</span></button>`;
+}
+function pollCard(p) {
+  const total = p.votes.length, mine = p.votes.find((v) => v.member === S.me)?.choice;
+  const counts = p.options.map((_, i) => p.votes.filter((v) => v.choice === i).length);
+  const top = Math.max(...counts);
+  const deadline = p.closes_at && !p.closed ? `Closes ${whenText(p.closes_at)}` : p.closed ? "Closed" : "";
+  return `<div class="poll${p.closed ? " closed" : ""}" data-poll="${esc(p.id)}">
+    <div class="poll-head"><div class="grow"><b>${esc(p.question)}</b><small>${esc(p.created_by || "Someone")} asked${deadline ? ` · ${esc(deadline)}` : ""} · ${total} vote${total === 1 ? "" : "s"}</small></div>${canEditOwn(p.created_by) ? dots(p.id, 'data-kind="poll"') : ""}</div>
+    <div class="poll-opts">${p.options.map((o, i) => {
+      const who = p.votes.filter((v) => v.choice === i).map((v) => v.member);
+      const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+      const win = p.closed && total && counts[i] === top;
+      return `<button class="poll-opt${mine === i ? " mine" : ""}${win ? " win" : ""}" data-choice="${i}" ${p.closed ? "disabled" : ""} aria-pressed="${mine === i}">
+        <i class="poll-fill" style="width:${pct}%"></i>
+        <span class="poll-tick">${mine === i ? XI.check : ""}</span><span class="poll-label">${esc(o)}</span>
+        <span class="poll-faces">${who.slice(0, 3).map((n) => avatar(n, "xs")).join("")}</span><span class="poll-n">${counts[i]}</span></button>`;
+    }).join("")}</div>
+  </div>`;
+}
+function pollDialog() {
+  const row = (i, v = "") => `<div class="poll-in"><input class="pill-input plain" maxlength="60" placeholder="Choice ${i + 1}" value="${esc(v)}">${i > 1 ? `<button type="button" class="round sm" data-rmopt aria-label="Remove choice">${X_ICON}</button>` : ""}</div>`;
+  dialog(`<h2 class="h2">Ask the group</h2>
+    <form id="pollForm" autocomplete="off">
+      <label>Question <input id="pollQ" class="pill-input plain" maxlength="140" placeholder="Where should we eat on Friday?"></label>
+      <div class="poll-ins" id="pollIns">${row(0)}${row(1)}</div>
+      <button type="button" class="link" id="pollAdd">+ Add a choice</button>
+      <label>Voting closes
+        <select id="pollEnd"><option value="">When I close it</option><option value="1">In 1 hour</option><option value="tonight">Tonight at 9 pm</option><option value="24">In 24 hours</option><option value="72">In 3 days</option></select>
+      </label>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="pollCancel">Cancel</button><button class="btn orange" type="submit">Ask</button></div>
+    </form>`, (close) => {
+    $("pollCancel").onclick = close;
+    setTimeout(() => $("pollQ").focus(), 60);
+    $("pollAdd").onclick = () => { const n = $("pollIns").children.length; if (n >= 6) return toast("6 choices at most"); $("pollIns").insertAdjacentHTML("beforeend", row(n)); $("pollIns").lastElementChild.querySelector("input").focus(); };
+    $("pollIns").onclick = (e) => { if (e.target.closest("[data-rmopt]")) e.target.closest(".poll-in").remove(); };
+    $("pollForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const question = $("pollQ").value.trim();
+      const options = [...$("pollIns").querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean);
+      if (!question) return toast("Write the question");
+      if (options.length < 2) return toast("Give at least 2 choices");
+      const end = $("pollEnd").value;
+      let closesAt = null;
+      if (end === "tonight") { const d = new Date(); d.setHours(21, 0, 0, 0); if (d < new Date()) d.setDate(d.getDate() + 1); closesAt = d.toISOString(); }
+      else if (end) closesAt = new Date(Date.now() + +end * 3600000).toISOString();
+      await busy(e.target.querySelector("button[type=submit]"), async () => { await S.store.addPoll(S.tripId, { question, options, closesAt }, S.me); close(); await reload(); toast("Poll added. Everyone can vote now."); });
+    };
+  });
+}
+function wirePolls() {
+  $("pollsBox").addEventListener("click", async (e) => {
+    if (e.target.closest("#pollNew")) return pollDialog();
+    if (e.target.closest("#pollClosedT")) { S.showClosedPolls = !S.showClosedPolls; return renderPolls(); }
+    const card = e.target.closest("[data-poll]"); if (!card) return;
+    const p = (S.data.polls || []).find((x) => x.id === card.dataset.poll); if (!p) return;
+    const opt = e.target.closest("[data-choice]");
+    if (opt) {
+      const i = +opt.dataset.choice, mine = p.votes.find((v) => v.member === S.me)?.choice;
+      return busy(null, async () => { await S.store.votePoll(S.tripId, p.id, mine === i ? -1 : i, S.me); await reload(); });
+    }
+    if (e.target.closest("[data-menu]")) {
+      const pick = await menuBox(p.question, [p.closed ? ["open", "Open voting again"] : ["close", "Close voting"], ["del", "Delete poll", true]]);
+      if (pick === "close" || pick === "open") await busy(null, async () => { await S.store.closePoll(S.tripId, p.id, pick === "close"); await reload(); });
+      if (pick === "del") await busy(null, async () => { await S.store.deletePoll(S.tripId, p.id); await reload(); toast("Poll deleted"); });
+    }
+  });
+}
+
+// ---- Notes on a place ----
+function commentsHtml(pid) {
+  const list = (S.data.comments || []).filter((c) => c.place_id === pid);
+  return `<div class="notes" id="pNotes">
+    <h3 class="notes-h">Notes${list.length ? ` <span>${list.length}</span>` : ""}</h3>
+    ${list.length ? `<ul class="notes-list">${list.map((c) => `<li>${avatar(c.member, "xs")}<div class="grow"><div class="notes-meta"><b>${esc(c.member)}</b><small>${esc(ago(c.created_at))}</small></div><p>${esc(c.text)}</p></div>${canEditOwn(c.member) ? `<button class="round sm" data-cdel="${esc(c.id)}" aria-label="Delete note">${X_ICON}</button>` : ""}</li>`).join("")}</ul>` : `<p class="hint">Tips for the group: opening times, what to order, where to park.</p>`}
+    <form class="notes-form" id="pNoteForm" autocomplete="off"><input id="pNoteText" class="pill-input plain" maxlength="400" placeholder="Add a note"><button class="round orange-round" type="submit" aria-label="Post note">${XI.send}</button></form>
+  </div>`;
+}
+function wireComments(pid) {
+  $("pNoteForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const t = $("pNoteText").value.trim(); if (!t) return;
+    await busy(e.target.querySelector("button"), async () => { await S.store.addComment(S.tripId, pid, t, S.me); $("pNoteText").value = ""; await reload(); });
+  });
+  $("pNotes")?.addEventListener("click", (e) => {
+    const d = e.target.closest("[data-cdel]");
+    if (d) busy(d, async () => { await S.store.deleteComment(S.tripId, d.dataset.cdel); await reload(); });
+  });
+}
+
+// ---- Live location on the Map ----
+const LIVE = { watch: null, last: null, sentAt: 0, until: null, layer: null, poll: null, list: [] };
+const liveKey = () => `gtp-live-${S.tripId}`;
+function liveSharing() { return LIVE.until && LIVE.until > nowIso(); }
+async function liveSend(pos, minutes) {
+  const { latitude: lat, longitude: lon, accuracy: acc } = pos.coords;
+  const moved = LIVE.last ? haversineKm({ lat, lon }, LIVE.last) * 1000 : Infinity;
+  if (!minutes && moved < 25 && Date.now() - LIVE.sentAt < 60000) return;
+  LIVE.last = { lat, lon }; LIVE.sentAt = Date.now();
+  try {
+    const r = await S.store.shareLocation(S.tripId, { lat, lon, acc, minutes }, S.me);
+    if (r?.until) { LIVE.until = r.until; ls.set(liveKey(), r.until); }
+  } catch (e) { if (/how long/i.test(e.message)) liveStop(true); }
+  liveRefresh();
+}
+function liveStart(minutes) {
+  if (!navigator.geolocation) return toast("This browser can't share location");
+  let first = true;
+  LIVE.watch && navigator.geolocation.clearWatch(LIVE.watch);
+  LIVE.watch = navigator.geolocation.watchPosition((pos) => { liveSend(pos, first ? minutes : 0); first = false; if (!liveSharing() && !minutes) liveStop(true); },
+    (err) => { toast(err.code === 1 ? "Location is blocked for Roamies. Allow it in your browser settings." : "Couldn't get your location"); liveStop(true); },
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  if (minutes) LIVE.until = new Date(Date.now() + minutes * 60000).toISOString();
+  renderLiveBtn();
+}
+async function liveStop(quiet) {
+  if (LIVE.watch != null) navigator.geolocation.clearWatch(LIVE.watch);
+  LIVE.watch = null; LIVE.until = null; LIVE.last = null; ls.set(liveKey(), null);
+  try { await S.store.stopLocation(S.tripId); } catch {}
+  if (!quiet) toast("Stopped sharing your location");
+  renderLiveBtn(); liveRefresh();
+}
+function liveResume() {
+  const until = ls.get(liveKey(), null);
+  if (until && until > nowIso()) { LIVE.until = until; liveStart(0); } else renderLiveBtn();
+}
+function renderLiveBtn() {
+  const b = $("liveBtn"); if (!b) return;
+  const on = liveSharing();
+  b.classList.toggle("on", !!on);
+  b.setAttribute("aria-label", on ? "You're sharing your location" : "Share my location");
+  b.innerHTML = `${XI.live}<span>${on ? "Sharing" : "Share location"}</span>`;
+}
+function liveDialog() {
+  if (liveSharing()) {
+    return dialog(`<h2 class="h2">You're sharing your location</h2><p class="hint">People in this trip can see you on the map until ${esc(new Date(LIVE.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}, while Roamies is open on this phone.</p>
+      <div class="dlg-actions"><button class="btn ghost" id="lvKeep">Keep sharing</button><button class="btn danger" id="lvStop">Stop sharing</button></div>`, (close) => {
+      $("lvKeep").onclick = close; $("lvStop").onclick = () => { close(); liveStop(); };
+    });
+  }
+  const tonight = (() => { const d = new Date(); d.setHours(23, 59, 0, 0); return Math.max(30, Math.round((d - Date.now()) / 60000)); })();
+  dialog(`<h2 class="h2">Share where you are</h2>
+    <p class="hint">Handy when the group splits up. Only people in this trip see you, and only while Roamies is open on this phone. It stops by itself.</p>
+    <div class="menu-list"><button class="menu-item" data-min="60">For 1 hour</button><button class="menu-item" data-min="240">For 4 hours</button><button class="menu-item" data-min="${tonight}">Until tonight</button><button class="menu-item ghost" data-min="">Cancel</button></div>`, (close) => {
+    $("dialogBody").querySelectorAll("[data-min]").forEach((b) => (b.onclick = () => { close(); if (b.dataset.min) { liveStart(+b.dataset.min); toast("Sharing your location with the trip"); } }));
+  });
+}
+async function liveRefresh() {
+  if (!bigMap || S.tab !== "map" || !S.tripId) return;
+  try { LIVE.list = await S.store.locations(S.tripId); } catch { return; }
+  LIVE.layer ||= L.layerGroup().addTo(bigMap);
+  LIVE.layer.clearLayers();
+  for (const l of LIVE.list) {
+    const me = l.member === S.me;
+    const html = `<div class="live-pin${me ? " me" : ""}">${avatar(l.member, "sm")}<span class="live-tag">${esc(me ? "You" : l.member)} · ${esc(ago(l.updated_at))}</span></div>`;
+    L.marker([l.lat, l.lon], { icon: L.divIcon({ className: "", html, iconSize: [36, 36], iconAnchor: [18, 18] }), zIndexOffset: 1000 }).addTo(LIVE.layer);
+    if (l.acc && l.acc < 1500) L.circle([l.lat, l.lon], { radius: l.acc, color: "#2f6fe4", weight: 1, opacity: .4, fillOpacity: .06, interactive: false }).addTo(LIVE.layer);
+  }
+  const n = LIVE.list.filter((l) => l.member !== S.me).length;
+  const c = $("liveCount"); if (c) { c.hidden = !n; c.textContent = `${n} sharing`; }
+}
+function liveOnMapTab(on) {
+  clearInterval(LIVE.poll);
+  if (on) { liveRefresh(); LIVE.poll = setInterval(() => { if (!document.hidden) liveRefresh(); }, 20000); }
+}
+function liveFocusFriends() {
+  if (!LIVE.list.length || !bigMap) return;
+  const b = L.latLngBounds(LIVE.list.map((l) => [l.lat, l.lon]));
+  bigMap.fitBounds(b.pad(0.4), { maxZoom: 16 });
+}
+
+// ---- Offline ----
+function renderOffline() {
+  const off = !navigator.onLine;
+  const bar = $("offlineBar"); if (!bar) return;
+  bar.hidden = !off;
+  document.body.classList.toggle("is-offline", off);
+}
+function wireOffline() {
+  addEventListener("online", () => { renderOffline(); toast("Back online"); if (S.tripId) reload().catch(() => {}); });
+  addEventListener("offline", () => { renderOffline(); });
+  renderOffline();
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
 // ---- Trip photos & videos: kept in a Google Drive, sorted by day, place and person ----
 const PH = { tripId: null, data: null, by: "day", queue: [], loading: null };
 const PH_ICON = {
@@ -647,6 +1056,9 @@ async function openTrip(id) {
   setTab(S.tab || "home", true);
   render();
   startPolling();
+  if (LIVE.watch != null) { navigator.geolocation.clearWatch(LIVE.watch); LIVE.watch = null; LIVE.until = null; }
+  liveResume();
+  if (!S.pushChecked) { S.pushChecked = true; pushRefresh(); }
 }
 async function reload() {
   S.data = await S.store.getTrip(S.tripId);
@@ -657,7 +1069,7 @@ function startPolling() {
   clearInterval(S.poll);
   if (S.store.demo) return;
   S.poll = setInterval(async () => {
-    if (document.hidden || !S.tripId) return;
+    if (document.hidden || !S.tripId || !navigator.onLine) return;
     try { const v = await S.store.version(S.tripId); if (v !== S.version) await reload(); } catch {}
   }, 5000);
 }
@@ -674,8 +1086,11 @@ function render() {
   $("meAvatar").onclick = () => setTripTab("tripYou");
   $("crewBtn").innerHTML = crewHtml();
   renderHome();
+  renderPolls();
   renderPlan();
+  renderPlanParts();
   renderGroup();
+  renderNotifCard($("notifCardYou"));
   wirePeople();
   renderMoney();
   renderSettings();
@@ -876,6 +1291,7 @@ function renderPlacePage(id, refresh) {
   const score = g?.found && g.rating ? `${I.star}${g.rating.toFixed(1)}` : `${I.heartFill}${t.yes}`;
 
   const keepMap = refresh && $("placeMap");
+  const noteDraft = $("pNoteText")?.value || "", noteFocus = document.activeElement?.id === "pNoteText";
   const mapEl = keepMap ? $("placeMap") : null;
   $("pageBody").innerHTML = `
     <h2 class="title">${esc(p.name)}</h2>
@@ -895,6 +1311,7 @@ function renderPlacePage(id, refresh) {
     ${p.category !== "stay" ? (visitedByMe(p.id)
       ? `<div class="visit-row done"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>You were here</b><small>Your ticket is in Trip tickets on Home.</small></span><button class="btn ghost" id="pTicket">See ticket</button><button class="link visit-undo" id="pUnvisit">Undo</button></div>`
       : `<button class="visit-btn" id="pVisit"><span class="visit-ic">${I.ticket}</span><span class="grow"><b>I've been here</b><small>Prints a ticket for your trip</small></span></button>`) : ""}
+    ${commentsHtml(p.id)}
     <div class="byline">${avatar(p.added_by || "?", "sm")}<b>${p.added_by ? `By ${esc(p.added_by)}` : "Added by the group"}</b><span class="score">${score}</span></div>
     ${photos.length ? `<div class="photos">${photos.map((ph) => `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img src="${esc(ph.src)}" alt="${esc(ph.title)}" loading="lazy"></a>`).join("")}</div><p class="credit">Photos taken near here, from Wikimedia Commons. Tap one to see who took it.</p>` : ""}
     ${isOrg() && S.data.trip.days > 1 && p.category !== "stay" ? `<label class="pin-row">Must do on <select id="pPin"><option value="">Any day</option>${Array.from({ length: S.data.trip.days }, (_, j) => `<option value="${j}" ${prefsNow().pins[p.id] === j ? "selected" : ""}>Day ${j + 1}${dayDate(j) ? ` · ${esc(dayDate(j))}` : ""}</option>`).join("")}</select></label>` : ""}
@@ -920,6 +1337,9 @@ function renderPlacePage(id, refresh) {
     if (box && !box.querySelector("a")) { box.nextElementSibling?.classList.contains("credit") && box.nextElementSibling.remove(); box.remove(); }
   }, { once: true }));
   $("pPin")?.addEventListener("change", (e) => { const pins = { ...prefsNow().pins }; if (e.target.value === "") delete pins[p.id]; else pins[p.id] = +e.target.value; savePrefsPatch({ pins }, e.target.value === "" ? "Unpinned" : `Pinned to Day ${+e.target.value + 1}. Tap Make the plan to apply.`); });
+  wireComments(p.id);
+  if (noteDraft) $("pNoteText").value = noteDraft;
+  if (noteFocus) $("pNoteText").focus();
   $("pYes").onclick = () => castVote(p.id, 1);
   $("pVisit")?.addEventListener("click", () => markVisited(p.id, true));
   $("pTicket")?.addEventListener("click", () => showTicket(p.id, false));
@@ -2263,6 +2683,7 @@ function setTab(tab, first) {
   if (tab === "group" || tab === "settings") return setTripTab(tab === "group" ? "tripPeople" : "tripSettings", first);
   for (const t of ["home", "map", "plan", "money", "photos", "trip"]) $(`tab-${t}`).hidden = t !== tab;
   if (tab === "photos") loadPhotos();
+  liveOnMapTab(tab === "map");
   const el = $(`tab-${tab}`);
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter");
   clearTimeout(setTab.t); setTab.t = setTimeout(() => el.classList.remove("enter"), 900);
@@ -2285,6 +2706,10 @@ function crewHtml() {
   return `<span class="crew-faces">${ms.slice(0, 4).map((m) => avatar(m.name, "xs")).join("")}</span><span>${ms.length} ${ms.length === 1 ? "person" : "people"}</span><span class="crew-go">Invite</span>`;
 }
 function wireTrip() {
+  wirePacking(); wireReminders(); wirePolls();
+  $("planSwitch").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b) setPlanPart(b.dataset.part); };
+  $("liveBtn").onclick = liveDialog;
+  $("liveCount").onclick = liveFocusFriends;
   $("crewBtn").onclick = () => setTripTab("tripPeople");
   $("tripJump").onclick = (e) => { const b = e.target.closest("[data-jump]"); if (b) setTripTab(b.dataset.jump); };
   $("tab-trip").addEventListener("scroll", () => {
@@ -2499,6 +2924,7 @@ async function onCredential({ credential }) {
 }
 async function signOut() {
   try { await S.store.signOut(); } catch {}
+  try { await caches.delete("roamies-api"); } catch {}
   try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
   S.user = null;
   history.replaceState(null, "", location.pathname);
@@ -2523,6 +2949,7 @@ async function start() {
     S.user = await S.store.me().catch(() => null);
     window.addEventListener("gtp-signed-out", () => { if (S.user) { S.user = null; toast("Please sign in again."); showSignIn(); } });
   }
+  wireOffline();
   wireHome();
   wireTrip();
   window.addEventListener("hashchange", route);

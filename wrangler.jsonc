@@ -28,5 +28,7 @@
     { "name": "WRITE_LIMITER", "namespace_id": "48211", "simple": { "limit": 120, "period": 60 } },
     { "name": "AUTH_LIMITER", "namespace_id": "48212", "simple": { "limit": 20, "period": 60 } }
   ],
+  // Every 5 minutes: send reminders that are due, and the morning "today's plan" note on trip days.
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
 }

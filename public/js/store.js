@@ -4,6 +4,7 @@
 import { SAMPLE_TRIP } from "./sample.js";
 
 async function call(method, path, body) {
+  if (method !== "GET" && typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("You're offline. Try again when you have signal.");
   const r = await fetch(`/api/${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -36,6 +37,25 @@ export class RemoteStore {
   setMediaDest(id, dest) { return call("PUT", `trips/${id}/media-dest`, { dest }); }
   disconnectTripDrive(id) { return call("DELETE", `trips/${id}/drive`); }
   disconnectMyDrive() { return call("DELETE", "drive/me"); }
+  // Packing list, polls, comments, reminders, live location, phone notifications
+  addPacking(id, text, claim) { return call("POST", `trips/${id}/packing`, { text, claim }); }
+  updatePacking(id, pid, patch) { return call("PUT", `trips/${id}/packing/${pid}`, patch); }
+  deletePacking(id, pid) { return call("DELETE", `trips/${id}/packing/${pid}`); }
+  addPoll(id, poll) { return call("POST", `trips/${id}/polls`, poll); }
+  votePoll(id, pid, choice) { return call("POST", `trips/${id}/polls/${pid}/vote`, { choice }); }
+  closePoll(id, pid, closed = true) { return call("PUT", `trips/${id}/polls/${pid}`, { closed }); }
+  deletePoll(id, pid) { return call("DELETE", `trips/${id}/polls/${pid}`); }
+  addComment(id, placeId, text) { return call("POST", `trips/${id}/comments`, { placeId, text }); }
+  deleteComment(id, cid) { return call("DELETE", `trips/${id}/comments/${cid}`); }
+  addReminder(id, text, fireAt) { return call("POST", `trips/${id}/reminders`, { text, fireAt }); }
+  deleteReminder(id, rid) { return call("DELETE", `trips/${id}/reminders/${rid}`); }
+  shareLocation(id, loc) { return call("PUT", `trips/${id}/location`, loc); }
+  stopLocation(id) { return call("DELETE", `trips/${id}/location`); }
+  locations(id) { return call("GET", `trips/${id}/locations`).then((d) => d.locations); }
+  pushKey() { return call("GET", "push/key").then((d) => d.key); }
+  pushSubscribe(sub, tz) { return call("POST", "push/subscribe", { ...sub, tz }); }
+  pushUnsubscribe(endpoint) { return call("POST", "push/unsubscribe", { endpoint }); }
+  pushTest() { return call("POST", "push/test", {}); }
   letBackIn(id, userId) { return call("DELETE", `trips/${id}/removed/${encodeURIComponent(userId)}`); }
   makeOrganizer(id, name) { return call("POST", `trips/${id}/organizer`, { name }); }
   setRole(id, name, role) { return call("POST", `trips/${id}/role`, { name, role }); }
@@ -109,7 +129,7 @@ export class DemoStore {
     out.trip.isOrganizer = true;
     out.trip.isOwner = true;
     out.trip.myRole = "owner";
-    out.visits ||= [];
+    out.visits ||= []; out.packing ||= []; out.polls ||= []; out.comments ||= []; out.reminders ||= [];
     out.members = (out.members || []).map((m) => ({ ...m, role: m.name === out.trip.organizer ? "owner" : m.role || "member", signedIn: true }));
     out.feedback ||= []; out.removed ||= [];
     out.trip.currency ||= "INR";
@@ -121,6 +141,20 @@ export class DemoStore {
   async deleteTrip(id) { const db = load(); delete db.trips[id]; save(db); return { ok: true }; }
   visit(id, placeId, name) { return this._with(id, (t) => { t.visits ||= []; if (!t.visits.some((v) => v.place_id === placeId && v.member === name)) t.visits.push({ place_id: placeId, member: name, visited_at: new Date().toISOString() }); }); }
   unvisit(id, placeId, name) { return this._with(id, (t) => { t.visits = (t.visits || []).filter((v) => !(v.place_id === placeId && v.member === name)); }); }
+  addPacking(id, text, claim, name) { return this._with(id, (t) => { (t.packing ||= []).push({ id: rid(8), text, claimed_by: claim ? name : null, done: false, added_by: name, created_at: new Date().toISOString() }); }); }
+  updatePacking(id, pid, patch, name) { return this._with(id, (t) => { const it = (t.packing || []).find((x) => x.id === pid); if (!it) return; if (patch.claim === true) it.claimed_by = name; if (patch.claim === false) { it.claimed_by = null; it.done = false; } if (typeof patch.done === "boolean") it.done = patch.done; }); }
+  deletePacking(id, pid) { return this._with(id, (t) => { t.packing = (t.packing || []).filter((x) => x.id !== pid); }); }
+  addPoll(id, poll, name) { return this._with(id, (t) => { (t.polls ||= []).unshift({ id: rid(8), question: poll.question, options: poll.options, closes_at: poll.closesAt || null, closed: false, created_by: name, created_at: new Date().toISOString(), votes: [] }); }); }
+  votePoll(id, pid, choice, name) { return this._with(id, (t) => { const p = (t.polls || []).find((x) => x.id === pid); if (!p) return; p.votes = p.votes.filter((v) => v.member !== name); if (choice >= 0) p.votes.push({ member: name, choice }); }); }
+  closePoll(id, pid, closed = true) { return this._with(id, (t) => { const p = (t.polls || []).find((x) => x.id === pid); if (p) p.closed = closed; }); }
+  deletePoll(id, pid) { return this._with(id, (t) => { t.polls = (t.polls || []).filter((x) => x.id !== pid); }); }
+  addComment(id, placeId, text, name) { return this._with(id, (t) => { (t.comments ||= []).push({ id: rid(8), place_id: placeId, member: name, text, created_at: new Date().toISOString() }); }); }
+  deleteComment(id, cid) { return this._with(id, (t) => { t.comments = (t.comments || []).filter((x) => x.id !== cid); }); }
+  addReminder(id, text, fireAt, name) { return this._with(id, (t) => { (t.reminders ||= []).push({ id: rid(8), text, fire_at: fireAt, created_by: name, sent: false }); t.reminders.sort((a, b) => a.fire_at.localeCompare(b.fire_at)); }); }
+  deleteReminder(id, rid2) { return this._with(id, (t) => { t.reminders = (t.reminders || []).filter((x) => x.id !== rid2); }); }
+  async shareLocation(id, loc, name) { this._loc = { member: name, lat: loc.lat, lon: loc.lon, acc: loc.acc, updated_at: new Date().toISOString(), until: loc.minutes ? new Date(Date.now() + loc.minutes * 60000).toISOString() : this._loc?.until }; return { ok: true, until: this._loc.until }; }
+  async stopLocation() { this._loc = null; return { ok: true }; }
+  async locations() { return this._loc && this._loc.until > new Date().toISOString() ? [this._loc] : []; }
   async media() { return { demo: true, drive: null, items: [] }; }
   removeMember(id, name) { return this._with(id, (t) => { t.members = t.members.filter((m) => m.name !== name); t.votes = t.votes.filter((v) => v.voter !== name); (t.removed ||= []).push({ userId: name, name, at: new Date().toISOString() }); }); }
   letBackIn(id, userId) { return this._with(id, (t) => { t.removed = (t.removed || []).filter((r) => r.userId !== userId); }); }

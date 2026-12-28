@@ -212,6 +212,7 @@
     <p class="meta" id="tMeta"></p>
     <button class="crew" id="crewBtn" aria-label="People in this trip"></button>
     <div id="homeToday" class="today-box"></div>
+    <div id="pollsBox" class="polls-box"></div>
     <div id="ticketsBox" class="tickets-box" hidden>
       <div class="sec-head"><h2 class="h1">Trip tickets</h2><span class="hint" id="ticketsCount" style="margin:0"></span></div>
       <div class="ticket-shelf" id="ticketShelf"></div>
@@ -243,6 +244,7 @@
   <section id="tab-map" class="tab map-tab" hidden>
     <div id="bigMap" class="big-map"></div>
     <div class="map-bar" id="mapBar" role="tablist" aria-label="What to show on the map"></div>
+    <div class="live-ctl"><button class="live-btn" id="liveBtn" aria-label="Share my location"></button><button class="live-count" id="liveCount" hidden></button></div>
     <aside class="map-panel" id="mapPanel" aria-live="polite"></aside>
     <div class="map-legend"><span><i class="lg in"></i>In</span><span><i class="lg undecided"></i>Undecided</span><span><i class="lg out"></i>Out</span><span><i class="lg base"></i>Stay</span></div>
   </section>
@@ -250,6 +252,8 @@
   <!-- Plan tab -->
   <section id="tab-plan" class="screen tab" hidden>
     <header class="head"><div class="head-title static"><small>Your days</small><b>Plan</b></div></header>
+    <div class="seg wide plan-switch" id="planSwitch" role="tablist"></div>
+    <div id="planDays">
     <div id="todayBox" class="today-box"></div>
     <div class="stay-card">
       <div class="stay-ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/></svg></div>
@@ -279,6 +283,9 @@
     <div class="grid" id="planGrid"></div>
     <div id="unplacedBox" class="unplaced-box"></div>
     <div id="planShare" class="plan-share" hidden><button class="btn ghost" id="printPlan">Print or save as PDF</button><button class="btn ghost" id="copyPlan">Copy for WhatsApp</button></div>
+    </div>
+    <div id="planPacking" hidden></div>
+    <div id="planReminders" hidden></div>
   </section>
 
   <!-- Money tab: split costs like Splitwise -->
@@ -361,6 +368,7 @@
     </div>
     <div class="trip-part" id="tripYou">
       <h2 class="h1 trip-h">Your settings</h2>
+      <div id="notifCardYou"></div>
       <div class="card-soft row-between">
       <div><small class="hint">You're voting as</small><b id="meName" class="big-name"></b></div>
       <button id="renameMe" class="btn ghost">Change</button>
@@ -396,6 +404,7 @@
 </div>
 
 <div id="dialog" class="dialog" hidden><div class="dialog-card" id="dialogBody" role="dialog" aria-modal="true"></div></div>
+<div id="offlineBar" class="offline-bar" role="status" hidden>You're offline. Showing the trip as it was last loaded. Changes are paused until you have signal.</div>
 <div id="toast" class="toast" hidden></div>
 </div>
 

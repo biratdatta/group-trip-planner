@@ -2,6 +2,7 @@
 import { verifyGoogleIdToken, createSession, sessionUser, sessionCookie } from "./auth.js";
 import { authUrl, exchangeCode, accessToken, seal, ensureFolder, startUpload, fileInfo, trashFile, fetchMedia, fetchThumb } from "./drive.js";
 import { dayFor, placeFor, folderFor } from "../public/js/media.js";
+import { EXTRA_SCHEMA, readExtras, handlePush, handleTripExtras, runScheduled, extrasDeleteTrip, extrasDeletePlace } from "./extras.js";
 
 // Serves the shared trip data (places, votes, day plan) from a D1 database.
 // Everything else (the page, map, search, routes, photos) runs in the browser
@@ -134,6 +135,7 @@ const SCHEMA = [
      created_at TEXT NOT NULL,
      expires_at TEXT NOT NULL)`,
 ];
+SCHEMA.push(...EXTRA_SCHEMA);
 // Columns added after the first version. Each runs once; "duplicate column" errors are expected later.
 const UPGRADES = [
   "ALTER TABLE members ADD COLUMN user_id TEXT",
@@ -342,7 +344,9 @@ async function readTrip(db, id, user = null, authOn = false) {
   const mine = user ? await db.prepare("SELECT role FROM members WHERE trip_id = ? AND user_id = ?").bind(id, user.id).first() : null;
   const myRole = isOwner ? "owner" : (ROLES.includes(mine?.role) ? mine.role : "member");
   const canRun = myRole === "owner" || myRole === "co";
+  const extras = await readExtras(db, id);
   return {
+    ...extras,
     trip: {
       id: trip.id,
       name: trip.name,
@@ -602,6 +606,9 @@ async function handleApi(request, env) {
     try { body = raw ? JSON.parse(raw) : {}; } catch { return bad("Bad JSON"); }
   }
 
+  // Phone notifications: /api/push/key, subscribe, unsubscribe, test
+  if (parts[0] === "push") return handlePush({ env, db, parts, method, body, user: authOn ? user : null, json, bad });
+
   // GET /api/fx?from=USD&to=INR&date=2027-01-15 -> exchange rate for that day (or latest)
   if (parts[0] === "fx" && method === "GET") {
     const from = url.searchParams.get("from"), to = url.searchParams.get("to");
@@ -687,6 +694,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM receipts WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM plan_feedback WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM visits WHERE trip_id = ?").bind(tripId),
+      ...extrasDeleteTrip(db, tripId),
       db.prepare("DELETE FROM media WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM media_folders WHERE trip_id = ?").bind(tripId),
       db.prepare("DELETE FROM drive_links WHERE kind = 'trip' AND trip_id = ?").bind(tripId),
@@ -803,6 +811,10 @@ async function handleApi(request, env) {
     }
     return bad("Not found", 404);
   }
+
+  // Packing list, polls, place comments, reminders, live location
+  const extra = await handleTripExtras({ env, db, parts, method, body, tripId, me, isOrganizer, json, bad, bump });
+  if (extra) return extra;
 
   // DELETE /api/trips/:id/members/:name -> organizer removes someone (they can't rejoin with the link)
   if (parts[2] === "members" && parts[3] && method === "DELETE") {
@@ -1013,6 +1025,7 @@ async function handleApi(request, env) {
       db.prepare("DELETE FROM places WHERE id = ? AND trip_id = ?").bind(parts[3], tripId),
       db.prepare("DELETE FROM votes WHERE place_id = ? AND trip_id = ?").bind(parts[3], tripId),
       db.prepare("DELETE FROM visits WHERE place_id = ? AND trip_id = ?").bind(parts[3], tripId),
+      ...extrasDeletePlace(db, tripId, parts[3]),
       bump(db, tripId),
     ]);
     return json({ ok: true });
@@ -1170,5 +1183,9 @@ export default {
       }
     }
     return env.ASSETS.fetch(request);
+  },
+  // Every 5 minutes (see "triggers" in wrangler.jsonc): send due reminders and the morning note
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduled(env).catch((e) => console.error("scheduled", e)));
   },
 };
