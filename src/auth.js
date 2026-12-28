@@ -80,6 +80,11 @@ export async function createSession(db, claims) {
   await db.prepare(
     `INSERT INTO sessions (token, user_id, email, name, picture, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).bind(token, claims.sub, claims.email || null, name, claims.picture || null, now.toISOString(), expires.toISOString()).run();
+  // Remember who signed in (kept after sign-out, so you know who uses the app)
+  await db.prepare(
+    `INSERT INTO users (id, email, name, picture, first_seen, last_seen, sign_ins) VALUES (?, ?, ?, ?, ?, ?, 1)
+     ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, picture = excluded.picture, last_seen = excluded.last_seen, sign_ins = sign_ins + 1`
+  ).bind(claims.sub, claims.email || null, name, claims.picture || null, now.toISOString(), now.toISOString()).run().catch(() => {});
   // Tidy old sessions now and then.
   if (Math.random() < 0.05) await db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now.toISOString()).run();
   return token;

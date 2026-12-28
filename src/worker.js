@@ -136,6 +136,10 @@ const SCHEMA = [
      expires_at TEXT NOT NULL)`,
 ];
 SCHEMA.push(...EXTRA_SCHEMA);
+// Everyone who has ever signed in (sessions are deleted on sign-out; this list stays)
+SCHEMA.push(`CREATE TABLE IF NOT EXISTS users (
+     id TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT,
+     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, sign_ins INTEGER NOT NULL DEFAULT 1)`);
 // Columns added after the first version. Each runs once; "duplicate column" errors are expected later.
 const UPGRADES = [
   "ALTER TABLE members ADD COLUMN user_id TEXT",
@@ -163,6 +167,9 @@ async function ensureSchema(db) {
   for (const u of UPGRADES) {
     try { await db.prepare(u).run(); } catch (e) { if (!/duplicate column/i.test(String(e?.message || e))) throw e; }
   }
+  // Fill the list from sign-ins that happened before it existed (does nothing once they're in)
+  await db.prepare(`INSERT OR IGNORE INTO users (id, email, name, picture, first_seen, last_seen, sign_ins)
+    SELECT user_id, email, name, picture, MIN(created_at), MAX(created_at), COUNT(*) FROM sessions GROUP BY user_id`).run().catch(() => {});
   schemaReady = true;
 }
 
